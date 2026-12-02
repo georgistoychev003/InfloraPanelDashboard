@@ -8,6 +8,7 @@ import { loadDaily, sumRows, yesterday, shiftDay, fmtDay, periodRange, type Day,
 import { loadStock } from "./lib/stock";
 import { safeSelect } from "./lib/data";
 import { RepeatOrders } from "./components/RepeatOrders";
+import { CodMoney } from "./components/CodMoney";
 export const dynamic = "force-dynamic";
 const ARRIVAL_DAYS = 24;
 const SAFETY_DAYS = 5;
@@ -101,6 +102,7 @@ export default async function Profit({ searchParams }: {
     return (<main className="page">
       
       <RepeatOrders orders={S.orders} checks={checks}/>
+      <CodMoney orders={S.orders}/>
 
       <div className="page-head">
         <h1>Profit</h1>

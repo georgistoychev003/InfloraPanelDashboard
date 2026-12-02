@@ -28,6 +28,7 @@ const ORDERS_Q = `query($q:String,$a:String){orders(first:100,after:$a,query:$q,
     totalPriceSet{shopMoney{amount currencyCode}} subtotalPriceSet{shopMoney{amount}}
     totalShippingPriceSet{shopMoney{amount}} totalDiscountsSet{shopMoney{amount}}
     customerJourneySummary{lastVisit{landingPage utmParameters{source campaign content}}}
+    transactions(first:10){kind status createdAt}
     lineItems(first:30){nodes{quantity sku}}}}}`;
 const isCod = (g) => !g.length || g.some((x) => /cash|delivery|cod|нал|manual|наложен/i.test(String(x)));
 const isCard = (g) => g.some((x) => /shopify_payments|card|stripe|paypal/i.test(String(x)));
@@ -96,6 +97,8 @@ export async function syncStock({ env, db, since, sku, refs, dry = false, log = 
                 payment: isCard(g) ? 'card' : isCod(g) ? 'cod' : 'other',
                 financial_status: o.displayFinancialStatus?.toLowerCase(), fulfillment_status: o.displayFulfillmentStatus?.toLowerCase(),
                 cancelled_at: o.cancelledAt,
+                paid_at: (o.transactions || []).filter((t) => t.status === 'SUCCESS' && (t.kind === 'SALE' || t.kind === 'CAPTURE'))
+                    .map((t) => t.createdAt).sort().pop() ?? null,
                 customer_id: o.customer?.id ?? null, email: o.email ? String(o.email).trim().toLowerCase() : null,
                 phone: phoneKey(ship?.phone || o.phone), ship_name: ship?.name ?? null, ship_phone: ship?.phone || o.phone || null,
                 ship_city: ship?.city ?? null, ship_address: ship?.address1 ?? null,

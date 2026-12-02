@@ -302,3 +302,15 @@ pre.out { background: var(--soft); border-radius: 8px; padding: 10px 12px; font-
 body:has(.navprog.on) main { opacity: .55; transition: opacity .15s .08s; pointer-events: none; }
 button[aria-busy="true"] { opacity: .7; }
 @media (prefers-reduced-motion: reduce) { .navprog.on { animation: none; width: 60%; } }
+
+
+.cash { display: grid; gap: 10px; }
+.cash .hl:first-child { background: none; }
+.cash .hl:first-child .hl-value { font-size: 28px; font-family: inherit; font-weight: 650; }
+@media (max-width: 640px) {
+  .cash .hl, .cash .hl:first-child { flex: 1 1 50%; padding: 12px; border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+  .cash .hl:nth-child(-n+2) { border-top: 0; }
+  .cash .hl:nth-child(odd) { border-left: 0; }
+  .cash .hl:first-child .hl-value { font-size: 20px; }
+}
+@media (min-width: 760px) { .cash .headline { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
