@@ -1,7 +1,9 @@
 import type { Metadata, Viewport } from "next";
 import { Lora, Montserrat } from "next/font/google";
 import "./globals.css";
+import { Suspense } from "react";
 import { Nav } from "./components/Nav";
+import { NavProgress } from "./components/NavProgress";
 import { sessionClaims } from "./lib/auth";
 import { readSyncStatus } from "./lib/sync";
 const ui = Montserrat({ subsets: ["latin", "cyrillic"], weight: ["400", "500", "600", "700"], variable: "--font-ui", display: "swap" });
@@ -18,6 +20,7 @@ export default async function RootLayout({ children }: {
       <head><script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }}/></head>
       
       <body suppressHydrationWarning>
+        {claims && <Suspense fallback={null}><NavProgress /></Suspense>}
         {claims && <Nav exec={claims.role === "exec"} sync={st ? { at: st.at, ok: st.ok } : null}/>}
         {children}
       </body>

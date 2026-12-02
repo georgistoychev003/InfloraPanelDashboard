@@ -72,7 +72,7 @@ function RefreshButton({ sync }: {
     };
     const failed = !!err || (last != null && !last.ok);
     const label = busy ? "Updating…" : failed ? "Update failed" : last ? `Updated ${ago(last.at)}` : "Not synced yet";
-    return (<button type="button" className={`refresh ${busy ? "busy" : ""} ${failed ? "err" : ""}`} onClick={run} disabled={busy} title={err ? `Last update failed: ${err}` : failed ? "The last update failed. Tap to try again." : "Pull fresh orders, deliveries and stock now. Also runs by itself at 08:00, 13:00 and 20:00."}>
+    return (<button type="button" className={`refresh ${busy ? "busy" : ""} ${failed ? "err" : ""}`} onClick={run} disabled={busy} title={err ? `Last update failed: ${err}` : failed ? "The last update failed. Tap to try again." : "Pull fresh orders, deliveries and stock now. Orders also update by themselves every 30 minutes."}>
       <span className="refresh-icon" aria-hidden>↻</span>
       <span className="refresh-text">{label}</span>
     </button>);

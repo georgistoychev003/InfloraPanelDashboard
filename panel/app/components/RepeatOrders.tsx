@@ -1,5 +1,6 @@
 import { eur } from "../lib/data";
 import { recordCheck } from "../repeats/actions";
+import { SubmitButton } from "./SubmitButton";
 import { findRepeats, parcelStage } from "../../lib/shared/repeats.mjs";
 const OPEN_DAYS = 14;
 const HISTORY_DAYS = 60;
@@ -74,9 +75,9 @@ export function RepeatOrders({ orders, checks }: {
               <input type="hidden" name="id" value={o.id}/>
               <input type="hidden" name="name" value={o.name}/>
               <input name="note" placeholder="Note (optional)" maxLength={300} defaultValue={i.check?.note || ""}/>
-              <button name="outcome" value="ok">Called: ship it</button>
-              <button name="outcome" value="cancel" className="danger">Duplicate: don’t ship</button>
-              <button name="outcome" value="no_answer" className="ghost">No answer</button>
+              <SubmitButton name="outcome" value="ok">Called: ship it</SubmitButton>
+              <SubmitButton name="outcome" value="cancel" className="danger">Duplicate: don’t ship</SubmitButton>
+              <SubmitButton name="outcome" value="no_answer" className="ghost">No answer</SubmitButton>
             </form>
           </article>);
         })}
@@ -96,7 +97,7 @@ export function RepeatOrders({ orders, checks }: {
                     <form action={recordCheck}>
                       <input type="hidden" name="id" value={i.order.id}/>
                       <input type="hidden" name="name" value={i.order.name}/>
-                      <button name="outcome" value={i.check?.outcome ? "reopen" : "ok"} className="ghost">{i.check?.outcome ? "Reopen" : "Mark checked"}</button>
+                      <SubmitButton name="outcome" value={i.check?.outcome ? "reopen" : "ok"} className="ghost">{i.check?.outcome ? "Reopen" : "Mark checked"}</SubmitButton>
                     </form>
                   </td>
                 </tr>))}</tbody>

@@ -260,7 +260,7 @@ export default async function Profit({ searchParams }: {
 
       <p className="sub foot">
         Days are Bulgarian days. Sales and orders come from the shop, ad spend from Facebook. Profit settles as parcels get delivered.
-        Orders, deliveries and stock update by themselves at 08:00, 13:00 and 20:00, or with the ↻ button at the top.
+        Orders, deliveries and stock update by themselves every 30 minutes (07:00 to 23:00), or with the ↻ button at the top.
         Last pulled: shop {when(D.freshness.shopify)} · Facebook {when(D.freshness.meta)}.
       </p>
     </main>);

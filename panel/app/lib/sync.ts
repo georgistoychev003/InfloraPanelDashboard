@@ -55,7 +55,9 @@ async function step(name: string, fn: (log: (s: string) => void) => Promise<unkn
     }
 }
 let running: Promise<SyncStatus> | null = null;
-export function runSync(trigger: SyncStatus["trigger"]): Promise<SyncStatus> {
+export function runSync(trigger: SyncStatus["trigger"], { meta = true }: {
+    meta?: boolean;
+} = {}): Promise<SyncStatus> {
     if (running)
         return running;
     running = (async () => {
@@ -64,9 +66,10 @@ export function runSync(trigger: SyncStatus["trigger"]): Promise<SyncStatus> {
         steps.push(cfg.stock
             ? await step("Shopify + EUShipment", (log) => syncStock({ env: process.env, db, log }))
             : { name: "Shopify + EUShipment", ok: false, skipped: true, msg: "Shopify keys not set on the server", ms: 0 });
-        steps.push(cfg.meta
-            ? await step("Meta", (log) => syncMeta({ env: process.env, db, days: 7, log }))
-            : { name: "Meta", ok: true, skipped: true, msg: "needs META_ADS_TOKEN (ads_read); sent from the laptop for now", ms: 0 });
+        if (meta)
+            steps.push(cfg.meta
+                ? await step("Meta", (log) => syncMeta({ env: process.env, db, days: 7, log }))
+                : { name: "Meta", ok: true, skipped: true, msg: "needs META_ADS_TOKEN (ads_read); sent from the laptop for now", ms: 0 });
         const status: SyncStatus = { at: new Date().toISOString(), trigger, ok: steps.every((s) => s.ok), steps };
         mkdirSync(DATA_DIR, { recursive: true });
         const tmp = `${STATUS()}.${process.pid}.tmp`;

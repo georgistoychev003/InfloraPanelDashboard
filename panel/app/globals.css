@@ -294,3 +294,11 @@ pre.out { background: var(--soft); border-radius: 8px; padding: 10px 12px; font-
 .rep-act { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .rep-act input[name="note"] { flex: 1 1 200px; min-width: 0; }
 @media (max-width: 640px) { .rep-top .stage { margin-left: 0; } .rep-act button { flex: 1 1 auto; justify-content: center; } }
+
+
+.navprog { position: fixed; top: 0; left: 0; height: 3px; width: 0; z-index: 50; background: var(--accent); opacity: 0; pointer-events: none; }
+.navprog.on { opacity: 1; animation: navprog 8s cubic-bezier(.1, .7, .2, 1) forwards; }
+@keyframes navprog { 0% { width: 0; } 10% { width: 45%; } 100% { width: 92%; } }
+body:has(.navprog.on) main { opacity: .55; transition: opacity .15s .08s; pointer-events: none; }
+button[aria-busy="true"] { opacity: .7; }
+@media (prefers-reduced-motion: reduce) { .navprog.on { animation: none; width: 60%; } }

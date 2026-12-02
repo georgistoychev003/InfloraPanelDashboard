@@ -22,6 +22,7 @@ export async function POST(req: Request) {
     const last = readSyncStatus();
     if (!machine && last?.ok && Date.now() - Date.parse(last.at) < COOLDOWN_MS)
         return Response.json({ ...last, cached: true });
-    const status = await runSync(machine ? "schedule" : "manual");
+    const meta = new URL(req.url).searchParams.get("scope") !== "stock";
+    const status = await runSync(machine ? "schedule" : "manual", { meta });
     return Response.json(status, { status: status.ok ? 200 : 502 });
 }
