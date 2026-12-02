@@ -1,0 +1,6 @@
+**/node_modules
+panel/.next
+.git
+.env
+.env.*
+.data

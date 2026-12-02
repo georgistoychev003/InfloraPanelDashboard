@@ -1,0 +1,22 @@
+import type { Metadata } from "next";
+import { Lora, Montserrat } from "next/font/google";
+import "./globals.css";
+import { Nav } from "./components/Nav";
+import { sessionClaims } from "./lib/auth";
+const ui = Montserrat({ subsets: ["latin", "cyrillic"], weight: ["400", "500", "600", "700"], variable: "--font-ui", display: "swap" });
+const serif = Lora({ subsets: ["latin", "cyrillic"], weight: ["500", "600", "700"], variable: "--font-serif", display: "swap" });
+export const metadata: Metadata = { title: "Inflora Panel", description: "Profit, support and stock for Inflora.", icons: { icon: "/inflora-logo.png" } };
+const THEME_SCRIPT = `try{var t=localStorage.getItem('theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;}catch(e){}`;
+export default async function RootLayout({ children }: {
+    children: React.ReactNode;
+}) {
+    const claims = await sessionClaims();
+    return (<html lang="bg" data-theme="light" className={`${ui.variable} ${serif.variable}`} suppressHydrationWarning>
+      <head><script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }}/></head>
+      
+      <body suppressHydrationWarning>
+        {claims && <Nav exec={claims.role === "exec"}/>}
+        {children}
+      </body>
+    </html>);
+}
