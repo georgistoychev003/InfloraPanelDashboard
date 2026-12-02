@@ -77,7 +77,7 @@ export function CodMoney({ orders }: {
         <div className="hl">
           <div className="hl-label">Came back, no money</div>
           <div className={`hl-value ${m.back.count ? "bad" : ""}`}>{e0(m.back.eur)}</div>
-          <div className="hl-note">{parcels(m.back.count)} not picked up and sent back. Shopify still shows these as waiting for payment.</div>
+          <div className="hl-note">{parcels(m.back.count)} not picked up and sent back. Tagged „Върната пратка“ and archived in Shopify by the sync.</div>
         </div>
       </div>
 

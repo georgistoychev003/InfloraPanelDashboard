@@ -102,7 +102,6 @@ export default async function Profit({ searchParams }: {
     return (<main className="page">
       
       <RepeatOrders orders={S.orders} checks={checks}/>
-      <CodMoney orders={S.orders}/>
 
       <div className="page-head">
         <h1>Profit</h1>
@@ -118,7 +117,10 @@ export default async function Profit({ searchParams }: {
           {R.partial && <span className="sub">so far</span>}
         </div>)}
 
-      {!inRange.length ? (<div className="card empty">No numbers for {R.label} yet.</div>) : (<>
+      {!inRange.length ? (<>
+          <div className="card empty">No numbers for {R.label} yet.</div>
+          <CodMoney orders={S.orders}/>
+        </>) : (<>
           
           <section className="headline">
             {exec && (<div className="hl">
@@ -138,6 +140,9 @@ export default async function Profit({ searchParams }: {
               Every <strong>1 €</strong> spent on ads brought <strong>{eur(s.mer)}</strong> in sales.
               You need at least {eur(be)} to break even, so {PHRASE[period]} <strong className={profitable ? "good" : "bad"}>{profitable ? "made money" : "lost money"}</strong>.
             </p>)}
+
+          
+          <CodMoney orders={S.orders}/>
 
           {exec && chartRows.length > 1 && (<div className="card">
               <div className="sub" style={{ marginBottom: 8 }}>Profit per day{period === "day" || period === "week" ? " (the selected days are highlighted)" : ""}. Hover a bar for details.</div>

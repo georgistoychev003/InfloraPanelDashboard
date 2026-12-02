@@ -23,7 +23,7 @@ async function shopifyClient(env) {
 }
 const ORDERS_Q = `query($q:String,$a:String){orders(first:100,after:$a,query:$q,sortKey:CREATED_AT){
   pageInfo{hasNextPage endCursor}
-  nodes{id name createdAt cancelledAt displayFinancialStatus displayFulfillmentStatus paymentGatewayNames
+  nodes{id name createdAt cancelledAt closed tags displayFinancialStatus displayFulfillmentStatus paymentGatewayNames
     email phone customer{id} shippingAddress{name phone city address1}
     totalPriceSet{shopMoney{amount currencyCode}} subtotalPriceSet{shopMoney{amount}}
     totalShippingPriceSet{shopMoney{amount}} totalDiscountsSet{shopMoney{amount}}
@@ -74,12 +74,40 @@ async function courierStatus(token, names) {
     }
     return out;
 }
+export const RETURNED_TAG = 'Върната пратка';
+async function markReturned(gql, rows, shop, log) {
+    const todo = rows.filter((r) => r.delivery_status === 'returned' && !r.cancelled_at && r.financial_status !== 'paid'
+        && shop.has(r.id) && (!shop.get(r.id).tags.includes(RETURNED_TAG) || !shop.get(r.id).closed));
+    const done = [], failed = [];
+    for (const r of todo) {
+        try {
+            const s = shop.get(r.id);
+            if (!s.tags.includes(RETURNED_TAG)) {
+                const t = await gql('mutation($id:ID!,$tags:[String!]!){tagsAdd(id:$id,tags:$tags){userErrors{message}}}', { id: r.id, tags: [RETURNED_TAG] });
+                if (t.tagsAdd.userErrors.length)
+                    throw new Error(t.tagsAdd.userErrors[0].message);
+            }
+            if (!s.closed) {
+                const c = await gql('mutation($input:OrderCloseInput!){orderClose(input:$input){order{closed} userErrors{message}}}', { input: { id: r.id } });
+                if (c.orderClose.userErrors.length)
+                    throw new Error(c.orderClose.userErrors[0].message);
+            }
+            done.push(r.name);
+        }
+        catch (e) {
+            failed.push(`${r.name} (${e.message.slice(0, 80)})`);
+        }
+    }
+    if (done.length || failed.length)
+        log(`returns written to Shopify: ${done.length ? done.join(', ') : 'none'}${failed.length ? ` | failed: ${failed.join(', ')}` : ''}`);
+}
 export async function syncStock({ env, db, since, sku, refs, dry = false, log = () => { } }) {
     const SINCE = since || env.SYNC_SINCE || '2026-10-20';
     const SKU = sku || env.INFLORA_SKU || 'INF-VP';
     const REFS = new Set(refs || (env.INFLORA_STOCK_REFS || SKU).split(',').map((s) => s.trim()).filter(Boolean));
     const gql = await shopifyClient(env);
     const rows = [];
+    const shop = new Map();
     let after = null;
     do {
         const d = await gql(ORDERS_Q, { q: `created_at:>=${SINCE} -test:true`, a: after });
@@ -88,6 +116,7 @@ export async function syncStock({ env, db, since, sku, refs, dry = false, log = 
             const g = o.paymentGatewayNames || [];
             const utm = o.customerJourneySummary?.lastVisit?.utmParameters;
             const ship = o.shippingAddress;
+            shop.set(o.id, { tags: o.tags || [], closed: !!o.closed });
             rows.push({
                 id: o.id, name: o.name, created_at: o.createdAt,
                 total: Number(o.totalPriceSet.shopMoney.amount), currency: o.totalPriceSet.shopMoney.currencyCode,
@@ -126,6 +155,8 @@ export async function syncStock({ env, db, since, sku, refs, dry = false, log = 
         const ref = rows.filter((r) => r.refused);
         log(`courier: ${Object.entries(tally).map(([k, v]) => `${k} ${v}`).join(', ')}${ref.length ? ` | refused: ${ref.map((r) => `${r.name} (${r.jars} jars)`).join(', ')}` : ''}`);
     }
+    if (eus && !dry && env.SHOPIFY_MARK_RETURNS !== '0')
+        await markReturned(gql, rows, shop, log);
     if (!dry && rows.length)
         await db.upsert('orders', rows, 'id');
     let snap;
