@@ -186,9 +186,9 @@ export default async function Profit({ searchParams }: {
           <div className="check-top"><span className={`dot ${npu == null ? "mid" : npu <= PICKUP_GOAL ? "ok" : "no"}`}>{npu == null ? "?" : npu <= PICKUP_GOAL ? "✓" : "!"}</span>Parcels not picked up</div>
           <div className="check-value">{npu == null ? "–" : pct(npu)} <span className="sub">goal 5% or less</span></div>
           <p>
-            {all.refused} of {all.final_cod} cash-on-delivery parcels that finished delivery came back.
+            Of {all.final_cod} finished cash-on-delivery parcels, {all.final_cod - all.refused} were picked up and paid and {all.refused} were not picked up and came back.
             {npu != null && npu > PICKUP_GOAL ? " Above goal: worth working on unclaimed orders." : ""}
-            {all.final_cod < 50 ? ` Early number: ${onTheWay} parcels are still on the way.` : ""}
+            {` Right now ${D.courier.at_office ?? 0} ${D.courier.at_office === 1 ? "parcel is" : "parcels are"} waiting at a courier office to be picked up and ${Math.max(0, onTheWay - (D.courier.at_office ?? 0))} ${onTheWay - (D.courier.at_office ?? 0) === 1 ? "is" : "are"} still at the warehouse or travelling.`}
           </p>
         </div>
         <div className="check">
@@ -208,7 +208,7 @@ export default async function Profit({ searchParams }: {
               <Row label="Orders paid by card" value={`${s.card_orders} of ${s.orders} (${pct(s.card_share)})`} ex="The rest pay the courier cash on delivery."/>
               <Row label="Share of sales" value={`${e0(s.card_gross)} (${pct(s.card_rev_share)})`} ex="Card orders as a part of everything customers paid."/>
               <Row label="Profit before ads from card orders" value={`${e0(s.card_contribution)} (${pct(s.contribution ? s.card_contribution / s.contribution : null)})`} ex="Card orders are never refused at the door, so each one is worth a bit more."/>
-              <Row label="Cash-on-delivery parcels not picked up" value={s.final_cod ? `${s.refused} of ${s.final_cod} (${pct(s.not_picked_up)})` : "none finished yet"} ex={`For orders placed in this period that finished delivery. Goal: 5% or less.`} tone={s.not_picked_up != null && s.not_picked_up > PICKUP_GOAL ? "bad" : undefined}/>
+              <Row label="Cash-on-delivery parcels not picked up" value={s.final_cod ? `${s.refused} of ${s.final_cod} (${pct(s.not_picked_up)})` : "none finished yet"} ex={`Sent back without being picked up. For orders placed in this period that finished delivery. Goal: 5% or less.`} tone={s.not_picked_up != null && s.not_picked_up > PICKUP_GOAL ? "bad" : undefined}/>
             </dl>
           </More>
 
@@ -227,7 +227,7 @@ export default async function Profit({ searchParams }: {
             </ul>
             <p className="sub" style={{ marginTop: 12 }}>
               Delivery & fees = warehouse, box, courier, cash-on-delivery fee and the cost of parcels that come back.
-              Parcels still on the way are counted as {measured ? `${pct(D.refusal.rate)} (our real rate so far)` : "12% coming back (the planning rate)"}.{" "}
+              Parcels not picked up yet are counted as {measured ? `${pct(D.refusal.rate)} (our real rate so far)` : "12% coming back (the planning rate)"}.{" "}
               <Link href={`/?p=${period}${period === "all" ? "" : `&d=${anchor}`}${measured ? "" : "&refusal=measured"}`}>{measured ? "Use the 12% planning rate" : `Use our real rate (${pct(D.refusal.rate)})`}</Link>
             </p>
           </More>
@@ -259,7 +259,7 @@ export default async function Profit({ searchParams }: {
         </>)}
 
       <p className="sub foot">
-        Days are Bulgarian days. Sales and orders come from the shop, ad spend from Facebook. Profit settles as parcels get delivered.
+        Days are Bulgarian days. Sales and orders come from the shop, ad spend from Facebook. Profit settles as customers pick up and pay for their parcels.
         Orders, deliveries and stock update by themselves every 30 minutes (07:00 to 23:00), or with the ↻ button at the top.
         Last pulled: shop {when(D.freshness.shopify)} · Facebook {when(D.freshness.meta)}.
       </p>

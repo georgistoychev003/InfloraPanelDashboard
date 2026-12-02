@@ -29,18 +29,29 @@ function groupByPerson(orders) {
     }
     return [...groups.values()];
 }
+const COURIER_WORDS = [
+    [/^(Information received|Awaiting pickup)$/, 'At the warehouse, not packed yet (can still be stopped)', 'good', true],
+    [/^(Packed|Warehouse)/, 'Packed at the warehouse', 'warn'],
+    [/^(Picked up|In transit|Scanned Waybill|Loaded hub|Redirected)/, 'With the courier, travelling', 'warn'],
+    [/^On delivery$/, 'Out for delivery to the address', 'warn'],
+    [/^In the office$/, 'Waiting at the courier office, not picked up yet', 'warn'],
+    [/^Unsuccessful delivery attempt$/, 'Courier could not hand it over (will try again)', 'bad'],
+];
 export function parcelStage(o) {
     if (o.cancelled_at)
-        return { code: 'cancelled', text: 'Cancelled', tone: 'muted' };
+        return { code: 'cancelled', text: 'Order cancelled', tone: 'muted' };
     if (o.delivery_status === 'delivered')
-        return { code: 'delivered', text: 'Delivered', tone: 'good' };
+        return { code: 'delivered', text: o.payment === 'card' ? 'Picked up by the customer' : 'Picked up and paid', tone: 'good' };
     if (o.delivery_status === 'returned' || o.refused)
-        return { code: 'refused', text: 'Refused / came back', tone: 'bad' };
+        return { code: 'refused', text: 'Not picked up, sent back to us', tone: 'bad' };
     if (o.delivery_status === 'other_final')
-        return { code: 'other', text: o.courier_last || 'Closed', tone: 'muted' };
-    if (o.delivery_status === 'in_transit' && !EARLY.has(o.courier_last))
-        return { code: 'shipped', text: `Already packed (${o.courier_last || 'on the way'})`, tone: 'warn' };
-    return { code: 'waiting', text: o.courier_last ? `Not packed yet (${o.courier_last})` : 'Not sent to the warehouse yet', tone: 'good', stoppable: true };
+        return { code: 'other', text: `Closed by the courier (${o.courier_last || 'no reason given'})`, tone: 'muted' };
+    if (o.delivery_status === 'not_booked' || !o.courier_last)
+        return { code: 'waiting', text: 'Not sent to the warehouse yet', tone: 'good', stoppable: true };
+    const hit = COURIER_WORDS.find(([re]) => re.test(o.courier_last));
+    if (hit)
+        return { code: hit[3] ? 'waiting' : /office/i.test(o.courier_last) ? 'office' : 'shipped', text: hit[1], tone: hit[2], stoppable: !!hit[3] };
+    return { code: 'shipped', text: `With the courier (${o.courier_last})`, tone: 'warn' };
 }
 const gapWords = (ms) => {
     const d = Math.floor(ms / DAY);
@@ -53,18 +64,19 @@ function reasonFor(order, prev) {
     const gap = gapWords(Date.parse(order.created_at) - Date.parse(p.created_at));
     if (prev.some((x) => x.delivery_status === 'returned' || x.refused)) {
         const r = prev.find((x) => x.delivery_status === 'returned' || x.refused);
-        return { code: 'refused_before', tone: 'no', text: `Refused an earlier parcel (${r.name}), then ordered again${r === p ? ` ${gap}` : ''}.` };
+        return { code: 'refused_before', tone: 'no', text: `Did not pick up ${r.name} (it was sent back to us), then ordered again${r === p ? ` ${gap}` : ''}.` };
     }
     if (p.cancelled_at)
         return { code: 'cancelled_before', tone: 'mid', text: `Their previous order ${p.name} was cancelled; ordered again ${gap}.` };
     if (p.delivery_status === 'delivered') {
         const after = (Date.parse(order.created_at) - ts(p.courier_at)) / DAY;
-        const when = Number.isNaN(after) ? '' : after < 1 ? ' on the day it was delivered' : after < 2 ? ' the day after it was delivered' : ` ${Math.floor(after)} days after it was delivered`;
-        return { code: 'delivered_before', tone: after < 3 ? 'no' : 'mid', text: `Got ${p.name}${p.payment === 'card' ? ' (paid by card)' : ''} and ordered again${when}. Check it is a real reorder, not a mistake.` };
+        const when = Number.isNaN(after) ? '' : after < 1 ? ' the same day' : after < 2 ? ' the next day' : ` ${Math.floor(after)} days later`;
+        return { code: 'delivered_before', tone: after < 3 ? 'no' : 'mid', text: `Picked up ${p.name}${p.payment === 'card' ? ' (paid by card)' : ' and paid'}, then ordered again${when}. Check it is a real reorder, not a mistake.` };
     }
     if (p.delivery_status === 'other_final')
         return { code: 'closed_before', tone: 'mid', text: `Previous parcel ${p.name} ended as "${p.courier_last || 'closed'}"; ordered again ${gap}.` };
-    return { code: 'open_before', tone: 'no', text: `Ordered again ${gap} while ${p.name} is still on its way. Likely a duplicate.` };
+    const where = parcelStage(p).code === 'office' ? 'is waiting at the courier office, not picked up yet' : 'has not reached the customer yet';
+    return { code: 'open_before', tone: 'no', text: `Ordered again ${gap} while ${p.name} ${where}. Likely a duplicate.` };
 }
 export function findRepeats(orders, checks = []) {
     const byCheck = new Map(checks.map((c) => [String(c.id), c]));

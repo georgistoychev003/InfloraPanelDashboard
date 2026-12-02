@@ -38,6 +38,7 @@ export async function loadDaily(opts: {
     const live = orders.filter((o) => !o.cancelled_at);
     const courier = {
         in_transit: live.filter((o) => o.delivery_status === "in_transit").length,
+        at_office: live.filter((o) => o.delivery_status === "in_transit" && o.courier_last === "In the office").length,
         not_booked: live.filter((o) => o.delivery_status === "not_booked").length,
         delivered: live.filter((o) => o.delivery_status === "delivered").length,
         returned: live.filter((o) => o.refused || o.delivery_status === "returned").length,

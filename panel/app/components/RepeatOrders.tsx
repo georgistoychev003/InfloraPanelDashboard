@@ -67,7 +67,7 @@ export function RepeatOrders({ orders, checks }: {
             <ul className="rep-prev">
               {i.previous.map((p) => {
                     const st = parcelStage(p);
-                    return <li key={p.id}><OrderLink o={p}/> · {sofia(p.created_at, false)} · {jarsWord(p.jars)} · {p.payment === "card" ? "card" : "cash on delivery"} · <span className={st.tone}>{st.code === "shipped" ? `On the way (${p.courier_last})` : st.text}</span></li>;
+                    return <li key={p.id}><OrderLink o={p}/> · {sofia(p.created_at, false)} · {jarsWord(p.jars)} · {p.payment === "card" ? "card" : "cash on delivery"} · <span className={st.tone}>{st.text}</span></li>;
                 })}
             </ul>
             {i.check?.outcome === "no_answer" && <p className="sub">No answer {sofia(i.check.at)}{i.check.note ? `: ${i.check.note}` : ""}</p>}
