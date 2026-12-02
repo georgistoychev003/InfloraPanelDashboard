@@ -75,7 +75,9 @@ code { font-size: 12.5px; background: var(--soft); padding: 1px 5px; border-radi
 @media (max-width: 560px) { .brand-sub { display: none; } .brand { margin-right: 8px; } .brand img { height: 19px; } }
 
 
-.page { max-width: 1040px; margin: 0 auto; padding: 24px 16px 48px; display: grid; gap: 18px; }
+.page { max-width: 1040px; margin: 0 auto; padding: 24px 16px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
+.page > * { min-width: 0; } 
+select, input { max-width: 100%; }
 .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .page-head h1 { font-size: 28px; font-weight: 600; letter-spacing: -.01em; color: var(--accent); }
 .sub { color: var(--muted); font-size: 14px; }
@@ -130,7 +132,7 @@ code { font-size: 12.5px; background: var(--soft); padding: 1px 5px; border-radi
 .chart .b-pos { fill: var(--bar); }
 .chart .b-neg { fill: var(--bad); }
 .chart .b-sel { fill: var(--bar-sel); }
-@media (max-width: 640px) { .chart .tick { font-size: 22px; } }
+@media (max-width: 640px) { .chart .tick { font-size: 20px; } }
 
 
 .section-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 10px; }
@@ -197,3 +199,80 @@ details.more > .body { padding: 0 20px 18px; }
 .status-pill.new { background: var(--soft); color: var(--ink-2); }
 .empty { text-align: center; color: var(--muted); padding: 28px 0; }
 pre.out { background: var(--soft); border-radius: 8px; padding: 10px 12px; font-size: 12px; overflow-x: auto; max-height: 220px; }
+
+
+.login { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 24px 16px; background: radial-gradient(120% 80% at 50% 0%, var(--soft), var(--bg) 60%); }
+.login-card { width: 100%; max-width: 380px; background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 36px 28px 30px; box-shadow: 0 1px 2px rgba(74, 18, 32, .05), 0 18px 48px rgba(74, 18, 32, .10); display: grid; }
+.login-logo { height: 30px; width: auto; margin: 0 auto 18px; border-radius: 6px; }
+.login-card h1 { text-align: center; font-size: 26px; font-weight: 600; color: var(--accent); line-height: 1.2; }
+.login-sub { text-align: center; color: var(--muted); font-size: 14px; margin: 4px 0 26px; }
+.login-label { font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; }
+.login-field { position: relative; }
+.login-field input { width: 100%; height: 50px; font-size: 16px; padding: 0 84px 0 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); transition: border-color .15s, box-shadow .15s; }
+.login-field input:focus { outline: none; border-color: var(--rose); box-shadow: 0 0 0 4px var(--soft); background: var(--panel); }
+.login-field input[aria-invalid="true"] { border-color: var(--bad); }
+.login-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); background: transparent; color: var(--muted); border: 0; font-size: 13px; padding: 8px 10px; border-radius: 8px; }
+.login-eye:hover { background: var(--soft); color: var(--ink); opacity: 1; }
+.login-err { color: var(--bad); font-size: 13.5px; margin-top: 8px; }
+.login-btn { width: 100%; height: 50px; margin-top: 18px; justify-content: center; font-size: 16px; font-weight: 600; border-radius: 12px; }
+
+
+.refresh { background: transparent; color: var(--ink-2); border: 1px solid var(--line); height: 34px; padding: 0 12px; font-size: 13px; font-weight: 500; gap: 6px; flex: none; }
+.refresh:hover { background: var(--soft); color: var(--accent); opacity: 1; }
+.refresh:disabled { opacity: 1; cursor: progress; }
+.refresh .refresh-icon { font-size: 16px; line-height: 1; display: inline-block; }
+.refresh.busy .refresh-icon { animation: spin .9s linear infinite; }
+.refresh.err { border-color: var(--bad); color: var(--bad); }
+@keyframes spin { to { transform: rotate(360deg); } }
+.foot { font-size: 12.5px; }
+
+
+@media (max-width: 640px) {
+  body { font-size: 15px; padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  .topnav-in { height: 54px; gap: 8px; }
+  .brand { margin-right: auto; }
+  .brand img { height: 20px; }
+  .refresh { height: 36px; padding: 0 10px; }
+  .refresh .refresh-text { font-size: 12px; }
+  .theme-switch { width: 36px; height: 36px; }
+  
+  .navlinks { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: var(--panel); border-top: 1px solid var(--line);
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); gap: 4px; overflow: visible; box-shadow: 0 -4px 16px rgba(74, 18, 32, .06); }
+  .navlink { flex: 1; text-align: center; padding: 10px 4px; font-size: 13px; border-radius: 10px; }
+
+  .page { padding: 16px 12px 28px; gap: 14px; }
+  .page-head { gap: 10px; }
+  .page-head h1 { font-size: 24px; }
+  .tabs { width: 100%; }
+  .tabs a { flex: 1; text-align: center; padding: 8px 4px; }
+  .pager { width: 100%; justify-content: space-between; }
+  .pager strong { min-width: 0; flex: 1; }
+  .pager a, .pager span.off { width: 40px; height: 40px; }
+
+  .headline { display: flex; flex-wrap: wrap; }
+  .hl { flex: 1 1 0; min-width: 0; padding: 12px 12px; border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+  .hl:first-child { flex-basis: 100%; border-top: 0; border-left: 0; padding: 14px; }
+  .hl:nth-child(2) { border-left: 0; }
+  .hl-value { font-size: 20px; }
+  .hl-label { font-size: 12.5px; }
+  .hl-note { font-size: 11.5px; }
+  .hl:first-child .hl-value { font-size: 36px; }
+  .say { font-size: 15px; }
+  .card, .check, .trend { padding: 14px; border-radius: 12px; }
+  .trend-value { font-size: 22px; }
+  details.more > summary { padding: 14px; flex-wrap: wrap; }
+  details.more > summary .hint { margin-left: 22px; width: 100%; }
+  details.more > .body { padding: 0 14px 14px; }
+  th, td { padding: 8px 8px; }
+  .scroll-x th { white-space: nowrap; }
+  .scroll-x { margin: 0 -14px; padding: 0 14px; } 
+  table { font-size: 13.5px; }
+  input, select, button, textarea { font-size: 16px; } 
+  .refresh, .navlink, .login-eye { font-size: 13px; }
+}
+@media (max-width: 360px) { .refresh .refresh-text { display: none; } }
+@media (max-width: 640px) {
+  .page form label { max-width: 100%; min-width: 0; }
+  .page form select { width: 100%; }
+  .hl-value[style] { font-size: 17px !important; }
+}

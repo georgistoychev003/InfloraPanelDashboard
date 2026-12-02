@@ -33,6 +33,7 @@ const METRICS: Metric[] = [
     { key: "aov", label: "Average order", plain: "What one order is worth (AOV)", up: true, fmt: (v) => eur(v) },
 ];
 const e0 = (x: number | null | undefined) => eur(x, 0);
+const when = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString("bg-BG", { timeZone: "Europe/Sofia", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "never";
 const plusMinus = (x: number) => (x > 0 ? "+" : x < 0 ? "−" : "") + e0(Math.abs(x));
 function More({ title, hint, children, open = false }: {
     title: string;
@@ -251,9 +252,10 @@ export default async function Profit({ searchParams }: {
           </More>
         </>)}
 
-      <p className="sub" style={{ fontSize: 12.5 }}>
+      <p className="sub foot">
         Days are Bulgarian days. Sales and orders come from the shop, ad spend from Facebook. Profit settles as parcels get delivered.
-        Last update: Facebook {D.freshness.meta ? new Date(D.freshness.meta).toLocaleString("bg-BG", { timeZone: "Europe/Sofia", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "never"}.
+        Orders, deliveries and stock update by themselves at 08:00, 13:00 and 20:00, or with the ↻ button at the top.
+        Last pulled: shop {when(D.freshness.shopify)} · Facebook {when(D.freshness.meta)}.
       </p>
     </main>);
 }

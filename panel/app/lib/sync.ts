@@ -1,0 +1,79 @@
+import "server-only";
+import path from "node:path";
+import { existsSync, readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
+import { db, DATA_DIR } from "./data";
+import * as shared from "../../lib/shared/sync.mjs";
+const { syncStock, syncMeta, metaToken } = shared as unknown as {
+    syncStock: (o: Record<string, unknown>) => Promise<{
+        orders: number;
+        live: number;
+        stock: number;
+        courier: boolean;
+    }>;
+    syncMeta: (o: Record<string, unknown>) => Promise<{
+        days: number;
+        hours: number;
+    }>;
+    metaToken: (env: NodeJS.ProcessEnv) => string | null;
+};
+export type Step = {
+    name: string;
+    ok: boolean;
+    skipped?: boolean;
+    msg: string;
+    ms: number;
+};
+export type SyncStatus = {
+    at: string;
+    trigger: "schedule" | "manual";
+    ok: boolean;
+    steps: Step[];
+};
+const STATUS = () => path.join(DATA_DIR, "sync_status.json");
+export const SYNC_HOURS = (process.env.SYNC_HOURS || "8,13,20").split(",").map((h) => Number(h.trim())).filter((h) => h >= 0 && h < 24);
+export const syncConfig = () => ({
+    stock: !!(process.env.MYSHOPIFY_DOMAIN_BG && process.env.SHOPIFY_CLIENT_ID_BG && process.env.SHOPIFY_CLIENT_SECRET_BG),
+    meta: !!(metaToken(process.env) && process.env.META_AD_ACCOUNT_ID),
+    hours: SYNC_HOURS,
+});
+export function readSyncStatus(): SyncStatus | null {
+    try {
+        return existsSync(STATUS()) ? JSON.parse(readFileSync(STATUS(), "utf8")) : null;
+    }
+    catch {
+        return null;
+    }
+}
+async function step(name: string, fn: (log: (s: string) => void) => Promise<unknown>): Promise<Step> {
+    const t = Date.now(), lines: string[] = [];
+    try {
+        await fn((s) => lines.push(s));
+        return { name, ok: true, msg: lines.join(" · "), ms: Date.now() - t };
+    }
+    catch (e) {
+        return { name, ok: false, msg: (e as Error).message.slice(0, 300), ms: Date.now() - t };
+    }
+}
+let running: Promise<SyncStatus> | null = null;
+export function runSync(trigger: SyncStatus["trigger"]): Promise<SyncStatus> {
+    if (running)
+        return running;
+    running = (async () => {
+        const cfg = syncConfig();
+        const steps: Step[] = [];
+        steps.push(cfg.stock
+            ? await step("Shopify + EUShipment", (log) => syncStock({ env: process.env, db, log }))
+            : { name: "Shopify + EUShipment", ok: false, skipped: true, msg: "Shopify keys not set on the server", ms: 0 });
+        steps.push(cfg.meta
+            ? await step("Meta", (log) => syncMeta({ env: process.env, db, days: 7, log }))
+            : { name: "Meta", ok: true, skipped: true, msg: "needs META_ADS_TOKEN (ads_read); sent from the laptop for now", ms: 0 });
+        const status: SyncStatus = { at: new Date().toISOString(), trigger, ok: steps.every((s) => s.ok), steps };
+        mkdirSync(DATA_DIR, { recursive: true });
+        const tmp = `${STATUS()}.${process.pid}.tmp`;
+        writeFileSync(tmp, JSON.stringify(status));
+        renameSync(tmp, STATUS());
+        console.log(`[sync] ${trigger} ${status.ok ? "ok" : "FAILED"}: ${steps.map((s) => `${s.name} ${s.skipped ? "skipped" : s.ok ? "ok" : "failed"} (${s.msg})`).join(" | ")}`);
+        return status;
+    })().finally(() => { running = null; });
+    return running;
+}

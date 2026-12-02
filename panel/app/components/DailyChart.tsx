@@ -6,7 +6,7 @@ type Row = {
     gross?: number;
     sel?: boolean;
 };
-const W = 720, H = 220, PAD = { t: 10, r: 6, b: 28, l: 62 };
+const W = 720, H = 220, PAD = { t: 10, r: 6, b: 30, l: 108 };
 const e0 = (x: number) => `${Math.round(x).toLocaleString("bg-BG")} €`;
 function niceStep(span: number) {
     const raw = span / 4, p = 10 ** Math.floor(Math.log10(raw || 1)), m = raw / p;

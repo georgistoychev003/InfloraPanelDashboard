@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 const ITEMS: {
     href: string;
@@ -28,8 +28,58 @@ function ThemeSwitch() {
       {theme === "dark" ? "☀" : "☾"}
     </button>);
 }
-export function Nav({ exec }: {
+type Sync = {
+    at: string;
+    ok: boolean;
+} | null;
+const hhmm = (iso: string) => new Date(iso).toLocaleTimeString("bg-BG", { timeZone: "Europe/Sofia", hour: "2-digit", minute: "2-digit" });
+const ago = (iso: string) => {
+    const m = Math.round((Date.now() - Date.parse(iso)) / 60000);
+    return m < 1 ? "just now" : m < 60 ? `${m} min ago` : new Date(iso).toDateString() === new Date().toDateString() ? `at ${hhmm(iso)}` : new Date(iso).toLocaleDateString("bg-BG", { day: "numeric", month: "short" }) + ` ${hhmm(iso)}`;
+};
+function RefreshButton({ sync }: {
+    sync: Sync;
+}) {
+    const router = useRouter();
+    const [busy, setBusy] = useState(false);
+    const [last, setLast] = useState<Sync>(sync);
+    const [err, setErr] = useState("");
+    const [, tick] = useState(0);
+    useEffect(() => setLast(sync), [sync]);
+    useEffect(() => { const t = setInterval(() => tick((x) => x + 1), 60000); return () => clearInterval(t); }, []);
+    const run = async () => {
+        if (busy)
+            return;
+        setBusy(true);
+        setErr("");
+        try {
+            const r = await fetch("/api/refresh", { method: "POST" });
+            const j = await r.json().catch(() => null);
+            if (j?.at)
+                setLast({ at: j.at, ok: !!j.ok });
+            if (!r.ok)
+                setErr(j?.steps?.find((s: {
+                    ok: boolean;
+                }) => !s.ok)?.msg || j?.error || `HTTP ${r.status}`);
+            router.refresh();
+        }
+        catch (e) {
+            setErr((e as Error).message);
+        }
+        finally {
+            setBusy(false);
+        }
+    };
+    const failed = !!err || (last != null && !last.ok);
+    const label = busy ? "Updating…" : failed ? "Update failed" : last ? `Updated ${ago(last.at)}` : "Not synced yet";
+    return (<button type="button" className={`refresh ${busy ? "busy" : ""} ${failed ? "err" : ""}`} onClick={run} disabled={busy} title={err ? `Last update failed: ${err}` : failed ? "The last update failed. Tap to try again." : "Pull fresh orders, deliveries and stock now. Also runs by itself at 08:00, 13:00 and 20:00."}>
+      <span className="refresh-icon" aria-hidden>↻</span>
+      <span className="refresh-text">{label}</span>
+    </button>);
+}
+export function Nav({ exec, sync }: {
     exec: boolean;
+    sync: Sync;
 }) {
     const path = usePathname() || "/";
     const active = (href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(href + "/"));
@@ -45,6 +95,7 @@ export function Nav({ exec }: {
               {i.label}
             </Link>))}
         </div>
+        <RefreshButton sync={sync}/>
         <ThemeSwitch />
       </div>
     </nav>);

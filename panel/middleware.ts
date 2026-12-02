@@ -2,11 +2,14 @@ import { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "./app/lib/session";
 const PUBLIC_PATHS = new Set(["/login", "/api/login", "/api/health"]);
 const KEY_GATED = new Set(["/api/ingest"]);
+const SESSION_OR_KEY = new Set(["/api/refresh"]);
 const EXEC_PREFIXES = ["/economics", "/split", "/tests", "/brain", "/api/exec"];
 const underExec = (p: string) => EXEC_PREFIXES.some((x) => p === x || p.startsWith(x + "/"));
 export async function middleware(req: NextRequest) {
     const { pathname } = req.nextUrl;
     if (PUBLIC_PATHS.has(pathname) || KEY_GATED.has(pathname))
+        return NextResponse.next();
+    if (SESSION_OR_KEY.has(pathname) && req.headers.get("x-ingest-key"))
         return NextResponse.next();
     const claims = await verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, process.env.SESSION_SECRET);
     if (claims) {
