@@ -33,6 +33,7 @@ const METRICS: Metric[] = [
     { key: "aov", label: "Average order", plain: "What one order is worth (AOV)", up: true, fmt: (v) => eur(v) },
 ];
 const e0 = (x: number | null | undefined) => eur(x, 0);
+const whole = (x: number) => Math.round(x).toLocaleString("bg-BG");
 const when = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString("bg-BG", { timeZone: "Europe/Sofia", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "never";
 const plusMinus = (x: number) => (x > 0 ? "+" : x < 0 ? "−" : "") + e0(Math.abs(x));
 function More({ title, hint, children, open = false }: {
@@ -122,7 +123,7 @@ export default async function Profit({ searchParams }: {
                 </div>
               </div>)}
             <div className="hl"><div className="hl-label">Sales</div><div className="hl-value">{e0(s.gross)}</div><div className="hl-note">What customers paid.</div></div>
-            {exec && <div className="hl"><div className="hl-label">Ad spend</div><div className="hl-value">{e0(s.spend)}</div><div className="hl-note">Paid to Facebook.</div></div>}
+            {exec && <div className="hl"><div className="hl-label">Ad spend</div><div className="hl-value">{e0(s.spend)}</div><div className="hl-note">{s.spend_est > 1 ? <>Includes ≈{e0(s.spend_est)} estimated until Facebook's hourly numbers come in.</> : "Paid to Facebook, on Bulgarian days."}</div></div>}
             <div className="hl"><div className="hl-label">Orders</div><div className="hl-value">{s.orders}</div><div className="hl-note">{s.jars} jars{period !== "day" ? ` · ${num(s.orders / Math.max(1, R.days), 1)} a day` : ""}</div></div>
           </section>
 
@@ -226,14 +227,14 @@ export default async function Profit({ searchParams }: {
             </p>
           </More>
 
-          <More title="Ad funnel" hint={`${s.impressions.toLocaleString("bg-BG")} views → ${s.orders} orders`}>
+          <More title="Ad funnel" hint={`${whole(s.impressions)} views → ${s.orders} orders`}>
             <dl className="rows">
-              <Row label="Ad views" value={s.impressions.toLocaleString("bg-BG")}/>
-              <Row label="Clicks to the page" value={s.link_clicks.toLocaleString("bg-BG")} ex={`${pct(s.ctr, 2)} of views.`}/>
-              <Row label="Page visits" value={s.lpv.toLocaleString("bg-BG")} ex="Clicks that waited for the page to load."/>
-              <Row label="Added to cart" value={s.atc.toLocaleString("bg-BG")} ex={s.lpv ? `${pct(s.atc / s.lpv, 1)} of page visits.` : undefined}/>
+              <Row label="Ad views" value={whole(s.impressions)}/>
+              <Row label="Clicks to the page" value={whole(s.link_clicks)} ex={`${pct(s.ctr, 2)} of views.`}/>
+              <Row label="Page visits" value={whole(s.lpv)} ex="Clicks that waited for the page to load."/>
+              <Row label="Added to cart" value={whole(s.atc)} ex={s.lpv ? `${pct(s.atc / s.lpv, 1)} of page visits.` : undefined}/>
               <Row label="Orders (shop)" value={s.orders} ex={`${pct(s.lpv_cvr, 1)} of page visits.`}/>
-              <Row label="Orders Facebook saw" value={`${s.meta_purchases} of ${s.orders}`} ex={`Facebook's own ROAS: ${num(s.meta_roas, 2)}. It tracks fewer orders than the shop gets; the shop number is the true one.`}/>
+              <Row label="Orders Facebook saw" value={`${whole(s.meta_purchases)} of ${s.orders}`} ex={`Facebook's own ROAS: ${num(s.meta_roas, 2)}. It tracks fewer orders than the shop gets; the shop number is the true one.`}/>
             </dl>
           </More>
 

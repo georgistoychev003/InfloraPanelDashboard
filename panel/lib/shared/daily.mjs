@@ -30,27 +30,75 @@ export function buildDaily({ inputs, orders, account, hourly, tz = 'Europe/Sofia
             });
         return days.get(d);
     };
-    const hourlyDates = new Set((hourly || []).map((h) => String(h.date).slice(0, 10)));
+    const num = (x) => +x || 0;
+    const H = new Map();
     for (const h of hourly || []) {
-        const r = row(localDayOfHour(String(h.date).slice(0, 10), +h.hour, accountTz, tz));
-        r.spend += +h.spend || 0;
-        r.impressions += +h.impressions || 0;
-        r.link_clicks += +h.link_clicks || 0;
-        r.spend_basis = 'local-day';
+        const d = String(h.date).slice(0, 10);
+        if (!H.has(d))
+            H.set(d, new Map());
+        H.get(d).set(+h.hour, h);
     }
-    for (const a of account || []) {
-        const d = String(a.date).slice(0, 10);
-        const r = row(d);
-        if (!hourlyDates.has(d)) {
-            r.spend += +a.spend || 0;
-            r.impressions += +a.impressions || 0;
-            r.link_clicks += +a.link_clicks || 0;
+    const A = new Map((account || []).map((a) => [String(a.date).slice(0, 10), a]));
+    const prof = Array(24).fill(0);
+    let complete = 0;
+    for (const [d, hm] of H) {
+        const sum = [...hm.values()].reduce((s, x) => s + num(x.spend), 0), a = A.get(d);
+        if (hm.size === 24 && sum > 0 && (!a || Math.abs(sum - num(a.spend)) <= 0.02 * num(a.spend) + 0.5)) {
+            for (const [hr, x] of hm)
+                prof[hr] += num(x.spend) / sum;
+            complete++;
         }
-        r.lpv += +a.lpv || 0;
-        r.atc += +a.atc || 0;
-        r.ic += +a.ic || 0;
-        r.meta_purchases += +a.purchases || 0;
-        r.meta_value += +a.purchase_value || 0;
+    }
+    const weight = complete ? prof.map((x) => x / complete + 1e-6) : Array(24).fill(1 / 24);
+    for (const d of new Set([...H.keys(), ...A.keys()])) {
+        const hm = H.get(d) || new Map(), a = A.get(d);
+        const parts = new Map();
+        const add = (day, s, i, c, est = 0) => {
+            const p = parts.get(day) || { s: 0, i: 0, c: 0, est: 0 };
+            p.s += s;
+            p.i += i;
+            p.c += c;
+            p.est += est;
+            parts.set(day, p);
+        };
+        let hs = 0, hi = 0, hc = 0;
+        for (const [hr, x] of hm) {
+            add(localDayOfHour(d, hr, accountTz, tz), num(x.spend), num(x.impressions), num(x.link_clicks));
+            hs += num(x.spend);
+            hi += num(x.impressions);
+            hc += num(x.link_clicks);
+        }
+        const rs = a ? Math.max(0, num(a.spend) - hs) : 0, ri = a ? Math.max(0, num(a.impressions) - hi) : 0, rc = a ? Math.max(0, num(a.link_clicks) - hc) : 0;
+        if (rs > 0.01 || ri > 0 || rc > 0) {
+            const missing = [...Array(24).keys()].filter((h) => !hm.has(h));
+            const W = missing.reduce((s, h) => s + weight[h], 0);
+            if (missing.length && W > 0)
+                for (const h of missing) {
+                    const f = weight[h] / W;
+                    add(localDayOfHour(d, h, accountTz, tz), rs * f, ri * f, rc * f, rs * f);
+                }
+            else
+                add(d, rs, ri, rc, rs);
+        }
+        const tot = [...parts.values()].reduce((s, p) => s + p.s, 0);
+        if (!parts.size && a)
+            parts.set(d, { s: 0, i: 0, c: 0, est: 0 });
+        for (const [day, p] of parts) {
+            const r = row(day);
+            r.spend += p.s;
+            r.impressions += p.i;
+            r.link_clicks += p.c;
+            r.spend_est = (r.spend_est || 0) + p.est;
+            r.spend_basis = (r.spend_est || 0) > 0.5 ? 'estimated' : 'local-day';
+            if (!a)
+                continue;
+            const share = tot > 0 ? p.s / tot : day === d ? 1 : 0;
+            r.lpv += num(a.lpv) * share;
+            r.atc += num(a.atc) * share;
+            r.ic += num(a.ic) * share;
+            r.meta_purchases += num(a.purchases) * share;
+            r.meta_value += num(a.purchase_value) * share;
+        }
     }
     for (const o of orders || []) {
         const r = row(dayOf(o.created_at, tz));
@@ -107,7 +155,7 @@ export function buildDaily({ inputs, orders, account, hourly, tz = 'Europe/Sofia
     return { rows: out, unit: ue, fixedPerDay };
 }
 export function sumRows(rows) {
-    const keys = ['spend', 'impressions', 'link_clicks', 'lpv', 'atc', 'ic', 'meta_purchases', 'meta_value', 'orders', 'jars',
+    const keys = ['spend', 'spend_est', 'impressions', 'link_clicks', 'lpv', 'atc', 'ic', 'meta_purchases', 'meta_value', 'orders', 'jars',
         'gross', 'revenue', 'discounts', 'cod', 'cancelled', 'refused', 'contribution', 'adCost', 'fixed', 'profit', 'product', 'vat', 'shipping_fees',
         'final_cod', 'card_orders', 'card_gross', 'card_contribution'];
     const s = Object.fromEntries(keys.map((k) => [k, rows.reduce((a, r) => a + (r[k] || 0), 0)]));
