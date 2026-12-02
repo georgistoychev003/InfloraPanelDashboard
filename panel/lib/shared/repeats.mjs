@@ -30,12 +30,12 @@ function groupByPerson(orders) {
     return [...groups.values()];
 }
 const COURIER_WORDS = [
-    [/^(Information received|Awaiting pickup)$/, 'At the warehouse, not packed yet (can still be stopped)', 'good', true],
-    [/^(Packed|Warehouse)/, 'Packed at the warehouse', 'warn'],
-    [/^(Picked up|In transit|Scanned Waybill|Loaded hub|Redirected)/, 'With the courier, travelling', 'warn'],
-    [/^On delivery$/, 'Out for delivery to the address', 'warn'],
-    [/^In the office$/, 'Waiting at the courier office, not picked up yet', 'warn'],
-    [/^Unsuccessful delivery attempt$/, 'Courier could not hand it over (will try again)', 'bad'],
+    { re: /^(Information received|Awaiting pickup)$/, text: 'At the warehouse, not packed yet (can still be stopped)', tone: 'good', stop: true },
+    { re: /^(Packed|Warehouse)/, text: 'Packed at the warehouse', tone: 'warn', stop: false },
+    { re: /^(Picked up|In transit|Scanned Waybill|Loaded hub|Redirected)/, text: 'With the courier, travelling', tone: 'warn', stop: false },
+    { re: /^On delivery$/, text: 'Out for delivery to the address', tone: 'warn', stop: false },
+    { re: /^In the office$/, text: 'Waiting at the courier office, not picked up yet', tone: 'warn', stop: false },
+    { re: /^Unsuccessful delivery attempt$/, text: 'Courier could not hand it over (will try again)', tone: 'bad', stop: false },
 ];
 export function parcelStage(o) {
     if (o.cancelled_at)
@@ -48,9 +48,9 @@ export function parcelStage(o) {
         return { code: 'other', text: `Closed by the courier (${o.courier_last || 'no reason given'})`, tone: 'muted' };
     if (o.delivery_status === 'not_booked' || !o.courier_last)
         return { code: 'waiting', text: 'Not sent to the warehouse yet', tone: 'good', stoppable: true };
-    const hit = COURIER_WORDS.find(([re]) => re.test(o.courier_last));
+    const hit = COURIER_WORDS.find((w) => w.re.test(o.courier_last));
     if (hit)
-        return { code: hit[3] ? 'waiting' : /office/i.test(o.courier_last) ? 'office' : 'shipped', text: hit[1], tone: hit[2], stoppable: !!hit[3] };
+        return { code: hit.stop ? 'waiting' : /office/i.test(o.courier_last) ? 'office' : 'shipped', text: hit.text, tone: hit.tone, stoppable: hit.stop };
     return { code: 'shipped', text: `With the courier (${o.courier_last})`, tone: 'warn' };
 }
 const gapWords = (ms) => {
