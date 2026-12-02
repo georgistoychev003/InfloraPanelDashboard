@@ -276,3 +276,21 @@ pre.out { background: var(--soft); border-radius: 8px; padding: 10px 12px; font-
   .page form select { width: 100%; }
   .hl-value[style] { font-size: 17px !important; }
 }
+
+
+.repeats { display: grid; gap: 10px; }
+.rep { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 14px; padding: 14px 18px; box-shadow: var(--shadow); }
+.rep.tone-no { border-left-color: var(--bad); }
+.rep.rep-none { border-left-color: var(--good); display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--ink-2); }
+.rep-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.rep-top .stage { margin-left: auto; }
+.pill.stage.good { background: var(--good-soft); color: var(--good); }
+.pill.stage.warn { background: var(--warn-soft); color: var(--warn); }
+.pill.stage.bad { background: var(--bad-soft); color: var(--bad); }
+.rep-why { margin: 8px 0 4px; font-weight: 500; }
+.rep-who { font-size: 14px; color: var(--ink-2); }
+.rep-prev { margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); }
+.rep-prev li { padding: 2px 0; }
+.rep-act { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.rep-act input[name="note"] { flex: 1 1 200px; min-width: 0; }
+@media (max-width: 640px) { .rep-top .stage { margin-left: 0; } .rep-act button { flex: 1 1 auto; justify-content: center; } }

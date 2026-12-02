@@ -24,12 +24,17 @@ async function shopifyClient(env) {
 const ORDERS_Q = `query($q:String,$a:String){orders(first:100,after:$a,query:$q,sortKey:CREATED_AT){
   pageInfo{hasNextPage endCursor}
   nodes{id name createdAt cancelledAt displayFinancialStatus displayFulfillmentStatus paymentGatewayNames
+    email phone customer{id} shippingAddress{name phone city address1}
     totalPriceSet{shopMoney{amount currencyCode}} subtotalPriceSet{shopMoney{amount}}
     totalShippingPriceSet{shopMoney{amount}} totalDiscountsSet{shopMoney{amount}}
     customerJourneySummary{lastVisit{landingPage utmParameters{source campaign content}}}
     lineItems(first:30){nodes{quantity sku}}}}}`;
 const isCod = (g) => !g.length || g.some((x) => /cash|delivery|cod|нал|manual|наложен/i.test(String(x)));
 const isCard = (g) => g.some((x) => /shopify_payments|card|stripe|paypal/i.test(String(x)));
+export const phoneKey = (p) => {
+    const d = String(p ?? '').replace(/\D/g, '').replace(/^00/, '').replace(/^359/, '').replace(/^0+/, '');
+    return d.length >= 8 ? d.slice(-9) : null;
+};
 const RETURN_ST = new Set(['Returned', 'Returned to Client', 'Returned to Warehouse', 'Rejected by courier', 'Product returned to stock']);
 const DELIVERED_ST = new Set(['Delivered', 'COD paid']);
 const FINAL_OTHER_ST = new Set(['Canceled', 'Deleted', 'Lost shipment', 'Claim opened', 'Damaged shipment', 'Destroyed']);
@@ -62,7 +67,8 @@ async function courierStatus(token, names) {
             const name = canonRef(row.refNum);
             if (out.has(name) && status === 'not_booked')
                 continue;
-            out.set(name, { status, last: hist.length ? newest(hist).STATUS : null });
+            const top = hist.length ? newest(hist) : null;
+            out.set(name, { status, last: top?.STATUS ?? null, at: top?.DATE ?? null });
         }
     }
     return out;
@@ -80,6 +86,7 @@ export async function syncStock({ env, db, since, sku, refs, dry = false, log = 
             const jars = o.lineItems.nodes.filter((l) => l.sku === SKU).reduce((s, l) => s + l.quantity, 0);
             const g = o.paymentGatewayNames || [];
             const utm = o.customerJourneySummary?.lastVisit?.utmParameters;
+            const ship = o.shippingAddress;
             rows.push({
                 id: o.id, name: o.name, created_at: o.createdAt,
                 total: Number(o.totalPriceSet.shopMoney.amount), currency: o.totalPriceSet.shopMoney.currencyCode,
@@ -89,6 +96,9 @@ export async function syncStock({ env, db, since, sku, refs, dry = false, log = 
                 payment: isCard(g) ? 'card' : isCod(g) ? 'cod' : 'other',
                 financial_status: o.displayFinancialStatus?.toLowerCase(), fulfillment_status: o.displayFulfillmentStatus?.toLowerCase(),
                 cancelled_at: o.cancelledAt,
+                customer_id: o.customer?.id ?? null, email: o.email ? String(o.email).trim().toLowerCase() : null,
+                phone: phoneKey(ship?.phone || o.phone), ship_name: ship?.name ?? null, ship_phone: ship?.phone || o.phone || null,
+                ship_city: ship?.city ?? null, ship_address: ship?.address1 ?? null,
                 utm_source: utm?.source ?? null, utm_campaign: utm?.campaign ?? null, utm_content: utm?.content ?? null,
                 landing_site: o.customerJourneySummary?.lastVisit?.landingPage ?? null,
                 synced_at: new Date().toISOString(),
@@ -106,6 +116,8 @@ export async function syncStock({ env, db, since, sku, refs, dry = false, log = 
             const c = courier.get(r.name);
             r.delivery_status = r.cancelled_at ? 'cancelled' : c?.status ?? 'not_booked';
             r.refused = c?.status === 'returned';
+            r.courier_last = c?.last ?? null;
+            r.courier_at = c?.at ?? null;
             tally[r.delivery_status] = (tally[r.delivery_status] || 0) + 1;
         }
         const ref = rows.filter((r) => r.refused);

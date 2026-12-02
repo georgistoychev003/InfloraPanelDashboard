@@ -6,6 +6,8 @@ import { eur, num, pct } from "./lib/data";
 import { isExec } from "./lib/auth";
 import { loadDaily, sumRows, yesterday, shiftDay, fmtDay, periodRange, type Day, type Period } from "./lib/daily";
 import { loadStock } from "./lib/stock";
+import { safeSelect } from "./lib/data";
+import { RepeatOrders } from "./components/RepeatOrders";
 export const dynamic = "force-dynamic";
 const ARRIVAL_DAYS = 24;
 const SAFETY_DAYS = 5;
@@ -65,7 +67,7 @@ export default async function Profit({ searchParams }: {
     const sp = await searchParams;
     const exec = await isExec();
     const measured = sp.refusal === "measured";
-    const [D, S] = await Promise.all([loadDaily({ measured }), loadStock()]);
+    const [D, S, checks] = await Promise.all([loadDaily({ measured }), loadStock(), safeSelect("order_checks")]);
     const rows: Day[] = D.rows;
     const last = yesterday();
     const period: Period = (["day", "week", "month", "all"] as const).includes(sp.p as Period) ? (sp.p as Period) : "day";
@@ -97,6 +99,9 @@ export default async function Profit({ searchParams }: {
     const npu = all.not_picked_up;
     const profitable = s.mer != null && s.mer >= be;
     return (<main className="page">
+      
+      <RepeatOrders orders={S.orders} checks={checks}/>
+
       <div className="page-head">
         <h1>Profit</h1>
         <nav className="tabs" aria-label="Period">
