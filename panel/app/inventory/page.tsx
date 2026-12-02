@@ -1,6 +1,9 @@
 import { economicsInputs, eur, num } from "../lib/data";
 import { isExec } from "../lib/auth";
 import { loadStock } from "../lib/stock";
+import { safeSelect } from "../lib/data";
+import { recordBoxes } from "./actions";
+import { boxStock, BOX_LABEL } from "../../lib/shared/boxes.mjs";
 import { compute } from "../../lib/shared/unit-econ.mjs";
 import { plan } from "../../lib/shared/batch-plan.mjs";
 export const dynamic = "force-dynamic";
@@ -11,6 +14,8 @@ type SP = Promise<{
     cpa?: string;
     jpd?: string;
     options?: string;
+    blead?: string;
+    bcover?: string;
 }>;
 const day = (d?: string | null): string => {
     if (!d)
@@ -46,6 +51,10 @@ export default async function Inventory({ searchParams }: {
     const daysLeft = v > 0 ? stock / v : null;
     const arrival = T.lead_days_max + T.warehouse_intake_days;
     const options = [...r.options, ...(r.affordable ? [{ ...r.affordable, max: true }] : [])];
+    const ledger = await safeSelect("box_ledger");
+    const B: any = (boxStock as any)({ ledger, orders: S.orders, leadDays: Number(sp.blead || 3), coverDays: Number(sp.bcover || 30) });
+    const boxKinds = ["small", "large"] as const;
+    const late = boxKinds.filter((k) => B[k].orderNow);
     return (<main className="page">
       <div className="page-head">
         <h1>Inventory</h1>
@@ -70,6 +79,59 @@ export default async function Inventory({ searchParams }: {
             : r.orderByDate ? <> To never run out, place the order by <strong>{day(r.orderByDate)}</strong>.</> : null}
         {" "}The factory takes half the money when you order and half when the batch is done.
       </p>
+
+      <div className="page-head" style={{ marginTop: 28 }}>
+        <h1 style={{ fontSize: 24 }}>Boxes</h1>
+        <span className="sub">The warehouse does not count them. 1 jar goes in a small box, 2-3 jars in a big box; every order takes its box off the total.</span>
+      </div>
+
+      {!B.counted ? (<p className="say"><strong className="bad">No box count yet.</strong> Ask the warehouse to count both boxes and enter the numbers below; from then on every order is taken off automatically.</p>) : (<>
+          <section className="headline">
+            {boxKinds.map((k) => (<div className="hl" key={k}>
+                <div className="hl-label">{BOX_LABEL[k]}</div>
+                <div className={`hl-value ${B[k].left <= 0 || B[k].orderNow ? "bad" : ""}`}>{Math.round(B[k].left).toLocaleString("bg-BG")}</div>
+                <div className="hl-note">
+                  {num(B[k].pace, 0)} a day · {B[k].daysLeft == null ? "no recent use" : B[k].left <= 0 ? "none left" : <>about <strong>{Math.round(B[k].daysLeft)} days</strong>, runs out {day(B[k].runsOut)}</>}
+                  {B[k].pending ? <> · {B[k].pending} owed to orders not packed yet</> : null}
+                </div>
+                <div className="hl-note">{B[k].orderNow ? <strong className="bad">Order now</strong> : <>Order by <strong>{day(B[k].orderBy)}</strong></>} · suggested {B[k].suggest.toLocaleString("bg-BG")} ({B.coverDays} days)</div>
+              </div>))}
+          </section>
+          <p className="say">
+            {late.length
+                ? <><strong className="bad">Order {late.map((k) => (k === "small" ? "small" : "big")).join(" and ")} boxes now.</strong> </>
+                : null}
+            Reorder point = {B.leadDays} days delivery + {B.safetyDays} days cushion. Counted {day(B.since)}; since then {B.small.received + B.large.received} boxes arrived and orders used {B.small.used} small + {B.large.used} big.
+          </p>
+        </>)}
+
+      <details className="more" open={!B.counted}>
+        <summary>Record boxes<span className="hint">a delivery or a warehouse count</span></summary>
+        <div className="body">
+          <form action={recordBoxes} className="flex flex-wrap items-end gap-2">
+            <input type="hidden" name="kind" value="receipt"/>
+            <strong style={{ width: "100%" }}>Boxes arrived</strong>
+            <label className="sub">Small<br /><input name="small" type="number" min="0" style={{ width: 90 }}/></label>
+            <label className="sub">Big<br /><input name="large" type="number" min="0" style={{ width: 90 }}/></label>
+            <label className="sub">From<br /><input name="supplier" placeholder="Pakit / Unipack" style={{ width: 140 }}/></label>
+            <label className="sub">Note<br /><input name="note" style={{ width: 180 }}/></label>
+            <button type="submit">Add</button>
+          </form>
+          <form action={recordBoxes} className="flex flex-wrap items-end gap-2" style={{ marginTop: 16 }}>
+            <input type="hidden" name="kind" value="count"/>
+            <strong style={{ width: "100%" }}>Counted at the warehouse</strong>
+            <label className="sub">Small on the shelf<br /><input name="small" type="number" min="0" required style={{ width: 90 }}/></label>
+            <label className="sub">Big on the shelf<br /><input name="large" type="number" min="0" required style={{ width: 90 }}/></label>
+            <label className="sub">Note<br /><input name="note" style={{ width: 180 }}/></label>
+            <button type="submit">Save count</button>
+          </form>
+          <p className="sub" style={{ marginTop: 10 }}>A count replaces the total (it fixes breakage and mistakes). Boxes for orders not packed yet are taken off automatically.</p>
+          {ledger.length ? (<div className="scroll-x" style={{ marginTop: 12 }}><table>
+              <thead><tr><th>Date</th><th>What</th><th className="num">Small</th><th className="num">Big</th><th>Note</th></tr></thead>
+              <tbody>{[...ledger].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 12).map((e) => (<tr key={e.id}><td>{day(e.at)}</td><td>{e.kind === "count" ? "Count" : `Arrived${e.supplier ? `, ${e.supplier}` : ""}`}</td><td className="num">{e.small}</td><td className="num">{e.large}</td><td>{e.note || ""}</td></tr>))}</tbody>
+            </table></div>) : null}
+        </div>
+      </details>
 
       {exec && (<details className="more" open>
           <summary>How big should the next batch be?<span className="hint">based on {eur(cash, 0)} cash today</span></summary>

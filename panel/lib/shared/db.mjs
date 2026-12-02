@@ -3,9 +3,9 @@ import { join } from 'node:path';
 const PK = {
     competitors: 'id', angles: 'id', swipes: 'id', batches: 'id', experiments: 'id',
     metrics_daily: ['ad_id', 'date'], ad_account_daily: ['account_id', 'date'], ad_account_hourly: ['account_id', 'date', 'hour'], gate_proposals: 'id', orders: 'id', inventory_snapshots: 'id',
-    production_batches: 'id', cash_ledger: 'id', unit_costs: 'id', comments: 'id', audit_log: 'id',
+    production_batches: 'id', cash_ledger: 'id', unit_costs: 'id', comments: 'id', audit_log: 'id', box_ledger: 'id',
 };
-const SERIAL = new Set(['swipes', 'gate_proposals', 'inventory_snapshots', 'cash_ledger', 'unit_costs', 'audit_log']);
+const SERIAL = new Set(['swipes', 'gate_proposals', 'inventory_snapshots', 'cash_ledger', 'unit_costs', 'audit_log', 'box_ledger']);
 export function createDb({ root = process.cwd(), env = process.env } = {}) {
     const url = env.SUPABASE_URL, key = env.SUPABASE_SERVICE_ROLE_KEY;
     const driver = env.DB_DRIVER || (url && key ? 'supabase' : 'local');
