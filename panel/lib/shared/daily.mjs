@@ -11,9 +11,21 @@ export function localDayOfHour(date, hour, accountTz, tz) {
 }
 export function measuredRefusal(orders) {
     const cod = orders.filter((o) => o.payment === 'cod' && !o.cancelled_at);
-    const refused = cod.filter((o) => o.refused || o.delivery_status === 'returned').length;
-    const final = cod.filter((o) => o.refused || ['returned', 'delivered'].includes(o.delivery_status)).length;
-    return { refused, final, rate: final ? refused / final : null };
+    const isBack = (o) => o.refused || o.delivery_status === 'returned';
+    const isPaid = (o) => o.delivery_status === 'delivered' || o.financial_status === 'paid';
+    const refused = cod.filter(isBack).length;
+    const final = cod.filter((o) => isBack(o) || o.delivery_status === 'delivered').length;
+    const MIN_AGE = 10;
+    const cutoff = Date.now() - MIN_AGE * 864e5;
+    const cohort = cod.filter((o) => Date.parse(o.created_at) <= cutoff);
+    const back = cohort.filter(isBack).length;
+    const stuck = cohort.filter((o) => !isBack(o) && !isPaid(o)).length;
+    const projected = cohort.length ? (back + stuck) / cohort.length : null;
+    return {
+        refused, final, finished_rate: final ? refused / final : null,
+        cohort: cohort.length, back, stuck, min_age: MIN_AGE,
+        rate: cohort.length >= 30 ? projected : final ? refused / final : null,
+    };
 }
 export function buildDaily({ inputs, orders, account, hourly, tz = 'Europe/Sofia', accountTz = 'America/Los_Angeles', refusal } = {}) {
     const ue = compute(inputs);

@@ -58,7 +58,10 @@ export function compute(inputs, overrides = {}) {
     const aov = blend('metaValue');
     const expected = blend('expected');
     const maxCpa = expected / adFactor;
-    const fixed = Object.values(I.fixed_monthly).reduce((s, x) => s + cost(x), 0);
+    const fixedItems = Object.entries(I.fixed_monthly)
+        .filter(([k, x]) => !k.startsWith('_') && x && typeof x === 'object')
+        .map(([k, x]) => ({ id: k, label: x.label || k, monthly: round(cost(x)), status: x.status || null }));
+    const fixed = fixedItems.reduce((s, x) => s + x.monthly, 0);
     return {
         assumptions: {
             vatRegistered: reg, adCostFactor: adFactor, refusalRate: r, codShare,
@@ -72,6 +75,7 @@ export function compute(inputs, overrides = {}) {
             targetCpa: [round(maxCpa * 0.5), round(maxCpa * 0.65)],
             fixedMonthly: round(fixed),
         },
+        fixedItems,
         profitAt: (orders, cpa) => round(orders * (expected - cpa * adFactor) - fixed),
     };
 }
@@ -92,7 +96,10 @@ export function orderContribution(inputs, order, opts = {}) {
     const courier = cost(P.courier.base) * fuel;
     const jars = Math.max(1, Number(order.jars) || 1);
     const gross = Number(order.total) || 0;
-    const revenue = reg ? gross / (1 + rate) : gross;
+    const vatFrom = I.vat.from;
+    const orderDay = order.created_at ? new Date(order.created_at).toLocaleDateString('sv-SE', { timeZone: 'Europe/Sofia' }) : null;
+    const salesVat = reg && (!vatFrom || !orderDay || orderDay >= vatFrom);
+    const revenue = salesVat ? gross / (1 + rate) : gross;
     const extraItems = Math.max(0, jars - (P.extra_item.applies_above_items ?? 2));
     const ffLine = { value: v(P.fulfilment) + v(P.fixed_surcharge) + v(P.box_fold) + extraItems * v(P.extra_item), vat_included: false };
     const fulfil = cost(ffLine) + cost(P.boxes[jars === 1 ? 'mini06' : 'mini12']);

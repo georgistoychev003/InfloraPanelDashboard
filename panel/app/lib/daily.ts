@@ -10,6 +10,11 @@ const { buildDaily, measuredRefusal, sumRows, dayOf } = shared as unknown as {
     measuredRefusal: (orders: any[]) => {
         refused: number;
         final: number;
+        finished_rate: number | null;
+        cohort: number;
+        back: number;
+        stuck: number;
+        min_age: number;
         rate: number | null;
     };
     sumRows: (rows: Day[]) => Day;

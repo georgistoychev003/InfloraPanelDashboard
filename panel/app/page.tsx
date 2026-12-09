@@ -97,7 +97,15 @@ export default async function Profit({ searchParams }: {
     const cover = S.daysLeft;
     const orderInDays = cover == null ? null : Math.floor(cover - ARRIVAL_DAYS - SAFETY_DAYS);
     const onTheWay = D.courier.in_transit + D.courier.not_booked;
-    const npu = all.not_picked_up;
+    const npu = (D.refusal.rate as number | null) ?? all.not_picked_up;
+    const planRate = D.unit.assumptions.refusalRate as number;
+    const fixedItems = (D.unit.fixedItems ?? []) as {
+        id: string;
+        label: string;
+        monthly: number;
+        status: string | null;
+    }[];
+    const fixedMonthly = D.unit.blended.fixedMonthly as number;
     const profitable = s.mer != null && s.mer >= be;
     return (<main className="page">
       
@@ -193,7 +201,9 @@ export default async function Profit({ searchParams }: {
           <div className="check-top"><span className={`dot ${npu == null ? "mid" : npu <= PICKUP_GOAL ? "ok" : "no"}`}>{npu == null ? "?" : npu <= PICKUP_GOAL ? "✓" : "!"}</span>Parcels not picked up</div>
           <div className="check-value">{npu == null ? "–" : pct(npu)} <span className="sub">goal 5% or less</span></div>
           <p>
-            Of {all.final_cod} finished cash-on-delivery parcels, {all.final_cod - all.refused} were picked up and paid and {all.refused} were not picked up and came back.
+            {D.refusal.cohort >= 30
+            ? <>Of {D.refusal.cohort} cash-on-delivery orders placed {D.refusal.min_age}+ days ago, {D.refusal.back} came back and {D.refusal.stuck} are still not picked up after the office hold, so they will most likely come back too.</>
+            : <>Of {all.final_cod} finished cash-on-delivery parcels, {all.final_cod - all.refused} were picked up and paid and {all.refused} were not picked up and came back.</>}
             {npu != null && npu > PICKUP_GOAL ? " Above goal: worth working on unclaimed orders." : ""}
             {` Right now ${D.courier.at_office ?? 0} ${D.courier.at_office === 1 ? "parcel is" : "parcels are"} waiting at a courier office to be picked up and ${Math.max(0, onTheWay - (D.courier.at_office ?? 0))} ${onTheWay - (D.courier.at_office ?? 0) === 1 ? "is" : "are"} still at the warehouse or travelling.`}
           </p>
@@ -215,28 +225,36 @@ export default async function Profit({ searchParams }: {
               <Row label="Orders paid by card" value={`${s.card_orders} of ${s.orders} (${pct(s.card_share)})`} ex="The rest pay the courier cash on delivery."/>
               <Row label="Share of sales" value={`${e0(s.card_gross)} (${pct(s.card_rev_share)})`} ex="Card orders as a part of everything customers paid."/>
               <Row label="Profit before ads from card orders" value={`${e0(s.card_contribution)} (${pct(s.contribution ? s.card_contribution / s.contribution : null)})`} ex="Card orders are never refused at the door, so each one is worth a bit more."/>
-              <Row label="Cash-on-delivery parcels not picked up" value={s.final_cod ? `${s.refused} of ${s.final_cod} (${pct(s.not_picked_up)})` : "none finished yet"} ex={`Sent back without being picked up. For orders placed in this period that finished delivery. Goal: 5% or less.`} tone={s.not_picked_up != null && s.not_picked_up > PICKUP_GOAL ? "bad" : undefined}/>
+              <Row label="Cash-on-delivery parcels not picked up" value={s.final_cod ? `${s.refused} of ${s.final_cod} (${pct(s.not_picked_up)})` : "none finished yet"} ex={`Sent back, of the parcels from this period that already finished. Reads low while parcels are still out: picked-up ones finish in about 4 days, unclaimed ones only come back after about 9. Goal: 5% or less.`} tone={s.not_picked_up != null && s.not_picked_up > PICKUP_GOAL ? "bad" : undefined}/>
             </dl>
           </More>
 
           <More title="Where the money went" hint={`${e0(s.gross)} in sales`}>
             <div className="split" role="img" aria-label="Split of sales">
-              {[["m-vat", s.vat, "VAT"], ["m-product", s.product, "Product"], ["m-ship", s.shipping_fees + s.fixed, "Delivery & fees"], ["m-ads", s.adCost, "Ads"], ["m-profit", s.profit, "Profit"]]
+              {[["m-vat", s.vat, "VAT"], ["m-product", s.product, "Product"], ["m-ship", s.shipping_fees, "Delivery & fees"], ["m-fixed", s.fixed, "Fixed costs"], ["m-ads", s.adCost, "Ads"], ["m-profit", s.profit, "Profit"]]
                 .filter(([, v]) => (v as number) > 0.5)
                 .map(([c, v, l]) => <span key={l as string} className={`seg ${c}`} style={{ flexGrow: (v as number) / Math.max(1, s.gross) }}><title>{`${l}: ${e0(v as number)}`}</title></span>)}
             </div>
             <ul className="legend">
               <li><i className="sw m-vat"/>VAT (to the state)<strong>{e0(s.vat)}</strong></li>
               <li><i className="sw m-product"/>Product (jars)<strong>{e0(s.product)}</strong></li>
-              <li><i className="sw m-ship"/>Delivery & fees<strong>{e0(s.shipping_fees + s.fixed)}</strong></li>
+              <li><i className="sw m-ship"/>Delivery & fees<strong>{e0(s.shipping_fees)}</strong></li>
+              <li><i className="sw m-fixed"/>Fixed costs (subscriptions, warehouse)<strong>{e0(s.fixed)}</strong></li>
               <li><i className="sw m-ads"/>Ads<strong>{e0(s.adCost)}</strong></li>
               <li><i className="sw m-profit"/>Profit<strong className={s.profit >= 0 ? "good" : "bad"}>{e0(s.profit)}</strong></li>
             </ul>
             <p className="sub" style={{ marginTop: 12 }}>
-              Delivery & fees = warehouse, box, courier, cash-on-delivery fee and the cost of parcels that come back.
-              Parcels not picked up yet are counted as {measured ? `${pct(D.refusal.rate)} (our real rate so far)` : "12% coming back (the planning rate)"}.{" "}
-              <Link href={`/?p=${period}${period === "all" ? "" : `&d=${anchor}`}${measured ? "" : "&refusal=measured"}`}>{measured ? "Use the 12% planning rate" : `Use our real rate (${pct(D.refusal.rate)})`}</Link>
+              Delivery & fees = warehouse handling, box, courier, cash-on-delivery fee and the cost of parcels that come back.
+              Parcels not picked up yet are counted as {measured ? `${pct(D.refusal.rate)} coming back (our real rate right now)` : `${pct(planRate)} coming back (the planning rate)`}.{" "}
+              <Link href={`/?p=${period}${period === "all" ? "" : `&d=${anchor}`}${measured ? "" : "&refusal=measured"}`}>{measured ? `Use the ${pct(planRate)} planning rate` : `Use our real rate (${pct(D.refusal.rate)})`}</Link>
             </p>
+          </More>
+
+          <More title="Fixed costs" hint={`${e0(fixedMonthly)} a month · ${eur(fixedMonthly / 30.4)} a day`}>
+            <dl className="rows">
+              {fixedItems.map((f) => (<Row key={f.id} label={f.label} value={f.status === "unknown" ? "not entered yet" : `${eur(f.monthly)} / month`} ex={f.status === "planning" ? "Estimate, waiting for the real bill." : f.status === "unknown" ? "Missing: profit is a bit too high until it is filled in." : undefined}/>))}
+              <Row label="Total" value={<strong>{eur(fixedMonthly)} / month</strong>} ex={`Taken off profit every day: ${eur(fixedMonthly / 30.4)}. Without VAT (Shopify, its apps and Klaviyo are reverse-charged).`}/>
+            </dl>
           </More>
 
           <More title="Ad funnel" hint={`${whole(s.impressions)} views → ${s.orders} orders`}>
