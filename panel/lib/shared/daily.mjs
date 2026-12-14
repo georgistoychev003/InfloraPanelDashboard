@@ -37,7 +37,7 @@ export function buildDaily({ inputs, orders, account, hourly, tz = 'Europe/Sofia
             days.set(d, {
                 date: d, spend: 0, impressions: 0, link_clicks: 0, lpv: 0, atc: 0, ic: 0, meta_purchases: 0, meta_value: 0,
                 spend_basis: 'account-day', orders: 0, jars: 0, gross: 0, revenue: 0, discounts: 0, cod: 0, cancelled: 0, refused: 0, contribution: 0, product: 0,
-                final_cod: 0, card_orders: 0, card_gross: 0, card_contribution: 0,
+                final_cod: 0, card_orders: 0, card_gross: 0, card_contribution: 0, lost: 0, lost_net: 0,
                 tiers: { t1: 0, t2: 0, t3: 0 },
             });
         return days.get(d);
@@ -140,14 +140,20 @@ export function buildDaily({ inputs, orders, account, hourly, tz = 'Europe/Sofia
             r.tiers[o.tier]++;
         r.contribution += c.contribution;
         r.product += c.expCogs;
+        r.lost += c.lost;
+        r.lost_net += c.lostNet;
     }
+    const vatFrom = inputs?.vat?.registered ? inputs.vat.from : null;
+    const preRegAdFactor = inputs?.ads?.self_charged_vat_if_unregistered ? 1 + (inputs.vat.rate ?? 0.2) : 1;
+    const taxRate = (() => { const t = inputs?.profit_split?.corporate_tax_rate; return t == null ? 0.1 : +(typeof t === 'object' ? t.value : t); })();
     const out = [...days.values()].sort((a, b) => a.date.localeCompare(b.date)).map((r) => {
-        const adCost = r.spend * adFactor;
+        const adCost = r.spend * (vatFrom && r.date < vatFrom ? preRegAdFactor : adFactor);
         const profit = r.contribution - adCost - fixedPerDay;
+        const tax = profit * taxRate;
         return {
-            ...r, adCost, fixed: fixedPerDay, profit,
-            vat: r.gross - r.revenue,
-            shipping_fees: r.revenue - r.contribution - r.product,
+            ...r, adCost, fixed: fixedPerDay, profit, tax, net_profit: profit - tax,
+            vat: r.gross - r.revenue - (r.lost - r.lost_net),
+            shipping_fees: r.revenue - r.lost_net - r.contribution - r.product,
             aov: r.orders ? r.gross / r.orders : null,
             mer: r.spend ? r.gross / r.spend : null,
             meta_roas: r.spend ? r.meta_value / r.spend : null,
@@ -168,7 +174,7 @@ export function buildDaily({ inputs, orders, account, hourly, tz = 'Europe/Sofia
 }
 export function sumRows(rows) {
     const keys = ['spend', 'spend_est', 'impressions', 'link_clicks', 'lpv', 'atc', 'ic', 'meta_purchases', 'meta_value', 'orders', 'jars',
-        'gross', 'revenue', 'discounts', 'cod', 'cancelled', 'refused', 'contribution', 'adCost', 'fixed', 'profit', 'product', 'vat', 'shipping_fees',
+        'gross', 'revenue', 'discounts', 'cod', 'cancelled', 'refused', 'contribution', 'adCost', 'fixed', 'profit', 'tax', 'net_profit', 'lost', 'lost_net', 'product', 'vat', 'shipping_fees',
         'final_cod', 'card_orders', 'card_gross', 'card_contribution'];
     const s = Object.fromEntries(keys.map((k) => [k, rows.reduce((a, r) => a + (r[k] || 0), 0)]));
     return {

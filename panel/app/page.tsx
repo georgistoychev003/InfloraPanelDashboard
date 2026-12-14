@@ -51,7 +51,7 @@ function More({ title, hint, children, open = false }: {
     </details>);
 }
 function Row({ label, value, ex, tone }: {
-    label: string;
+    label: ReactNode;
     value: ReactNode;
     ex?: ReactNode;
     tone?: string;
@@ -67,7 +67,7 @@ export default async function Profit({ searchParams }: {
 }) {
     const sp = await searchParams;
     const exec = await isExec();
-    const measured = sp.refusal === "measured";
+    const measured = sp.refusal !== "planning";
     const [D, S, checks] = await Promise.all([loadDaily({ measured }), loadStock(), safeSelect("order_checks")]);
     const rows: Day[] = D.rows;
     const last = yesterday();
@@ -80,14 +80,14 @@ export default async function Profit({ searchParams }: {
     const prevRows = period === "all" ? [] : rows.filter((r) => r.date >= shiftDay(R.from, -R.days) && r.date < R.from);
     const prev = prevRows.length ? sumRows(prevRows) : null;
     const be = D.unit.blended.beroas as number, maxCpa = D.unit.blended.maxCpa as number;
-    const link = (p: Period, d?: string | null) => `/?p=${p}${d ? `&d=${d}` : ""}${measured ? "&refusal=measured" : ""}`;
+    const link = (p: Period, d?: string | null) => `/?p=${p}${d ? `&d=${d}` : ""}${measured ? "" : "&refusal=planning"}`;
     const byDate = new Map(rows.map((r) => [r.date, r]));
     const chartFrom = period === "day" ? shiftDay(anchor, -13) : period === "week" ? shiftDay(R.from, -21) : R.from;
     const chartDays = Math.round((Date.parse(R.to) - Date.parse(chartFrom < first ? first : chartFrom)) / 864e5) + 1;
     const chartDates = Array.from({ length: Math.max(1, chartDays) }, (_, i) => shiftDay(chartFrom < first ? first : chartFrom, i));
     const chartRows = chartDates.map((d) => {
         const r = byDate.get(d);
-        return { date: d, spend: r?.spend ?? 0, profit: r?.profit ?? 0, orders: r?.orders ?? 0, gross: r?.gross ?? 0, sel: d >= R.from && d <= R.to };
+        return { date: d, spend: r?.spend ?? 0, profit: r?.net_profit ?? 0, orders: r?.orders ?? 0, gross: r?.gross ?? 0, sel: d >= R.from && d <= R.to };
     });
     const series = (key: string) => chartDates.map((d) => ({ date: d, v: (byDate.get(d)?.[key] ?? null) as number | null, sel: d >= R.from && d <= R.to }));
     const refFor: Record<string, number> = { mer: be, cpa: maxCpa };
@@ -132,11 +132,11 @@ export default async function Profit({ searchParams }: {
           
           <section className="headline">
             {exec && (<div className="hl">
-                <div className="hl-label">Profit</div>
-                <div className={`hl-value ${s.profit >= 0 ? "good" : "bad"}`}>{e0(s.profit)}</div>
+                <div className="hl-label">Clean profit</div>
+                <div className={`hl-value ${s.net_profit >= 0 ? "good" : "bad"}`}>{e0(s.net_profit)}</div>
                 <div className="hl-note">
-                  What we kept after product, delivery, VAT and ads.
-                  {prev && <> <span className={`change ${s.profit >= prev.profit ? "good" : "bad"}`}>{plusMinus(s.profit - prev.profit)}</span> vs the {period === "day" ? "day" : period} before.</>}
+                  After everything: VAT, parcels not picked up, jars, delivery, ads, subscriptions and 10% profit tax.
+                  {prev && <> <span className={`change ${s.net_profit >= prev.net_profit ? "good" : "bad"}`}>{plusMinus(s.net_profit - prev.net_profit)}</span> vs the {period === "day" ? "day" : period} before.</>}
                 </div>
               </div>)}
             <div className="hl"><div className="hl-label">Sales</div><div className="hl-value">{e0(s.gross)}</div><div className="hl-note">What customers paid.</div></div>
@@ -231,22 +231,25 @@ export default async function Profit({ searchParams }: {
 
           <More title="Where the money went" hint={`${e0(s.gross)} in sales`}>
             <div className="split" role="img" aria-label="Split of sales">
-              {[["m-vat", s.vat, "VAT"], ["m-product", s.product, "Product"], ["m-ship", s.shipping_fees, "Delivery & fees"], ["m-fixed", s.fixed, "Fixed costs"], ["m-ads", s.adCost, "Ads"], ["m-profit", s.profit, "Profit"]]
+              {[["m-lost", s.lost, "Not picked up"], ["m-vat", s.vat, "VAT"], ["m-product", s.product, "Product"], ["m-ship", s.shipping_fees, "Delivery & fees"], ["m-fixed", s.fixed, "Subscriptions & warehouse"], ["m-ads", s.adCost, "Ads"], ["m-tax", s.tax, "Profit tax"], ["m-profit", s.net_profit, "Clean profit"]]
                 .filter(([, v]) => (v as number) > 0.5)
                 .map(([c, v, l]) => <span key={l as string} className={`seg ${c}`} style={{ flexGrow: (v as number) / Math.max(1, s.gross) }}><title>{`${l}: ${e0(v as number)}`}</title></span>)}
             </div>
-            <ul className="legend">
-              <li><i className="sw m-vat"/>VAT (to the state)<strong>{e0(s.vat)}</strong></li>
-              <li><i className="sw m-product"/>Product (jars)<strong>{e0(s.product)}</strong></li>
-              <li><i className="sw m-ship"/>Delivery & fees<strong>{e0(s.shipping_fees)}</strong></li>
-              <li><i className="sw m-fixed"/>Fixed costs (subscriptions, warehouse)<strong>{e0(s.fixed)}</strong></li>
-              <li><i className="sw m-ads"/>Ads<strong>{e0(s.adCost)}</strong></li>
-              <li><i className="sw m-profit"/>Profit<strong className={s.profit >= 0 ? "good" : "bad"}>{e0(s.profit)}</strong></li>
-            </ul>
+            <dl className="rows">
+              <Row label="Sales" value={e0(s.gross)} ex="Everything customers ordered (cancelled orders left out)."/>
+              <Row label={<><i className="sw m-lost"/> − Parcels not picked up</>} value={e0(s.lost)} ex={`Orders that came back, plus the share of parcels still out that will likely come back (${pct(measured ? D.refusal.rate : planRate)}). That money never arrives.`}/>
+              <Row label={<><i className="sw m-vat"/> − VAT</>} value={e0(s.vat)} ex="20% to the state on what customers actually paid."/>
+              <Row label={<><i className="sw m-product"/> − Product (jars)</>} value={e0(s.product)} ex="Making the jar, freight to the warehouse, intake. Jars that come back go back on the shelf."/>
+              <Row label={<><i className="sw m-ship"/> − Delivery & fees</>} value={e0(s.shipping_fees)} ex="Warehouse packing, box, courier, cash-on-delivery fee, and the courier both ways on parcels that come back."/>
+              <Row label={<><i className="sw m-ads"/> − Ads</>} value={e0(s.adCost)} ex="Facebook spend (before VAT registration on 16.11 with the 20% VAT we had to pay on it)."/>
+              <Row label={<><i className="sw m-fixed"/> − Subscriptions & warehouse</>} value={e0(s.fixed)} ex={`Monthly costs spread over every day: ${eur(fixedMonthly / 30.4)} a day. List under "Fixed costs".`}/>
+              <Row label="= Profit before tax" value={e0(s.profit)}/>
+              <Row label={<><i className="sw m-tax"/> − Profit tax (10%)</>} value={e0(s.tax)} ex="Corporate tax, put aside from every day's profit (a loss day gives some back). The 5% tax on paying money out to us comes only when it is paid out."/>
+              <Row label={<><i className="sw m-profit"/> = Clean profit</>} value={<strong className={s.net_profit >= 0 ? "good" : "bad"}>{e0(s.net_profit)}</strong>}/>
+            </dl>
             <p className="sub" style={{ marginTop: 12 }}>
-              Delivery & fees = warehouse handling, box, courier, cash-on-delivery fee and the cost of parcels that come back.
-              Parcels not picked up yet are counted as {measured ? `${pct(D.refusal.rate)} coming back (our real rate right now)` : `${pct(planRate)} coming back (the planning rate)`}.{" "}
-              <Link href={`/?p=${period}${period === "all" ? "" : `&d=${anchor}`}${measured ? "" : "&refusal=measured"}`}>{measured ? `Use the ${pct(planRate)} planning rate` : `Use our real rate (${pct(D.refusal.rate)})`}</Link>
+              Parcels not picked up yet are counted as {measured ? `${pct(D.refusal.rate)} coming back (our real rate right now, it updates by itself)` : `${pct(planRate)} coming back (the planning rate)`}.{" "}
+              <Link href={`/?p=${period}${period === "all" ? "" : `&d=${anchor}`}${measured ? "&refusal=planning" : ""}`}>{measured ? `Use the ${pct(planRate)} planning rate` : `Use our real rate (${pct(D.refusal.rate)})`}</Link>
             </p>
           </More>
 
@@ -270,14 +273,14 @@ export default async function Profit({ searchParams }: {
 
           <More title="Day by day" hint={period === "day" ? "last 14 days" : `${inRange.length} days`}>
             <div className="scroll-x"><table>
-              <thead><tr><th>Day</th><th className="num">Sales</th><th className="num">Ad spend</th><th className="num">Orders</th><th className="num">ROAS</th><th className="num">Cost / order</th><th className="num">CPM</th><th className="num">Click rate</th><th className="num">Profit</th></tr></thead>
+              <thead><tr><th>Day</th><th className="num">Sales</th><th className="num">Ad spend</th><th className="num">Orders</th><th className="num">ROAS</th><th className="num">Cost / order</th><th className="num">CPM</th><th className="num">Click rate</th><th className="num">Clean profit</th></tr></thead>
               <tbody>{(period === "day" ? rows.filter((r) => r.date <= anchor).slice(-14) : inRange).slice().reverse().map((r) => (<tr key={r.date}>
                   <td className="nowrap"><Link href={link("day", r.date)}>{fmtDay(r.date)}</Link></td>
                   <td className="num">{e0(r.gross)}</td><td className="num">{e0(r.spend)}</td><td className="num">{r.orders}</td>
                   <td className={`num ${r.mer == null ? "" : r.mer >= be ? "good" : "bad"}`}>{num(r.mer, 2)}</td>
                   <td className={`num ${r.cpa != null && r.cpa > maxCpa ? "bad" : ""}`}>{eur(r.cpa, 0)}</td>
                   <td className="num">{eur(r.cpm)}</td><td className="num">{pct(r.ctr, 2)}</td>
-                  <td className={`num ${r.profit >= 0 ? "good" : "bad"}`}><strong>{e0(r.profit)}</strong></td>
+                  <td className={`num ${r.net_profit >= 0 ? "good" : "bad"}`}><strong>{e0(r.net_profit)}</strong></td>
                 </tr>))}</tbody>
             </table></div>
           </More>

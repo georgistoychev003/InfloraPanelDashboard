@@ -25,7 +25,8 @@ export function compute(inputs, overrides = {}) {
         cost(L.inbound_freight_batch) / Math.max(1, v(L.batch_qty));
     const P = I.per_order;
     const fuel = 1 + v(P.courier.fuel_pct);
-    const courier = cost(P.courier.base) * fuel;
+    const addrShare = v(P.courier.address_share);
+    const courier = (cost(P.courier.base) * (1 - addrShare) + cost(P.courier.address_base ?? P.courier.base) * addrShare) * fuel;
     const r = v(I.refusals.rate);
     const codShare = v(P.cod.share_of_orders);
     const tiers = I.pricing.tiers.map((t) => {
@@ -93,7 +94,9 @@ export function orderContribution(inputs, order, opts = {}) {
     const landed = cost(L.manufacturing) + cost(L.label) + cost(L.intake_per_unit) + cost(L.barcoding_per_unit) +
         cost(L.inbound_freight_batch) / Math.max(1, v(L.batch_qty));
     const fuel = 1 + v(P.courier.fuel_pct);
-    const courier = cost(P.courier.base) * fuel;
+    const ship = Number(order.shipping);
+    const addrShare = ship >= 5 ? 1 : ship > 0 ? 0 : v(P.courier.address_share);
+    const courier = (cost(P.courier.base) * (1 - addrShare) + cost(P.courier.address_base ?? P.courier.base) * addrShare) * fuel;
     const jars = Math.max(1, Number(order.jars) || 1);
     const gross = Number(order.total) || 0;
     const vatFrom = I.vat.from;
@@ -119,6 +122,10 @@ export function orderContribution(inputs, order, opts = {}) {
     const contribution = state === 'cancelled' ? 0 : state === 'refused' ? -refusedCost : state === 'delivered' ? delivered
         : (1 - r) * delivered - r * refusedCost;
     const expCogs = state === 'delivered' ? jars * landed : state === 'open' ? (1 - r) * jars * landed : 0;
-    return { state, gross, revenue: round(revenue), cogs: round(jars * landed), expCogs: round(expCogs), delivered: round(delivered), refusedCost: round(refusedCost), contribution: round(contribution) };
+    const lostShare = state === 'refused' ? 1 : state === 'open' ? r : 0;
+    return {
+        state, gross, revenue: round(revenue), cogs: round(jars * landed), expCogs: round(expCogs), delivered: round(delivered), refusedCost: round(refusedCost), contribution: round(contribution),
+        lost: round(gross * lostShare), lostNet: round(revenue * lostShare),
+    };
 }
 const round = (x, d = 2) => Math.round(x * 10 ** d) / 10 ** d;
