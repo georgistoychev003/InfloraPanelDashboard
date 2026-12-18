@@ -1,6 +1,6 @@
 import "server-only";
 import path from "node:path";
-import { mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { timingSafeEqual, createHash } from "node:crypto";
 import { DATA_DIR, usesSupabase } from "../../lib/data";
 export const dynamic = "force-dynamic";
@@ -25,6 +25,8 @@ export async function POST(req: Request) {
         rows?: any;
     } | null;
     const table = String(body?.table || "");
+    if (table === "account_map")
+        return saveMap(body?.rows);
     const isDoc = table === "economics_inputs";
     if (!TABLES.has(table) && !isDoc)
         return Response.json({ error: `unknown table '${table}'` }, { status: 400 });
@@ -35,4 +37,23 @@ export async function POST(req: Request) {
     writeFileSync(tmp, JSON.stringify(body!.rows));
     renameSync(tmp, file);
     return Response.json({ ok: true, table, rows: Array.isArray(body!.rows) ? body!.rows.length : 1, at: new Date().toISOString() });
+}
+const SLUG = /^[A-Za-z0-9_-]{1,80}$/;
+function saveMap(doc: any) {
+    if (!doc || typeof doc.html !== "string" || typeof doc.images !== "object" || Array.isArray(doc.images))
+        return Response.json({ error: "rows must be { html, images }" }, { status: 400 });
+    const dir = path.join(DATA_DIR, "account_map"), next = `${dir}.${process.pid}.tmp`;
+    rmSync(next, { recursive: true, force: true });
+    mkdirSync(path.join(next, "img"), { recursive: true });
+    let n = 0;
+    for (const [slug, b64] of Object.entries(doc.images)) {
+        if (!SLUG.test(slug) || typeof b64 !== "string")
+            continue;
+        writeFileSync(path.join(next, "img", `${slug}.jpg`), Buffer.from(b64, "base64"));
+        n++;
+    }
+    writeFileSync(path.join(next, "index.html"), doc.html);
+    rmSync(dir, { recursive: true, force: true });
+    renameSync(next, dir);
+    return Response.json({ ok: true, table: "account_map", images: n, files: readdirSync(path.join(dir, "img")).length, at: new Date().toISOString() });
 }
