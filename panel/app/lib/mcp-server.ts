@@ -5,7 +5,7 @@ const MCP_VERSION = "2025-06-18";
 const SUPPORTED = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
 const INSTRUCTIONS = [
     "Inflora panel: the shared brain for the Inflora (BG) business. Call panel_status first.",
-    "Numbers, all from the panel's own modules (never recompute them): daily_numbers (Overview: spend, funnel, orders, clean profit per day), ad_performance (Meta results per ad / ad set / campaign / page / format with name, status, text and thumbnail: which ads win), economics (break-even ROAS, max CPA, tiers, what-ifs), cod_money (cash-on-delivery money), repeat_orders (repeat COD orders to call), inventory_plan (stock, reorder date, batch sizes, boxes), gates_check (kill/scale gates), creative_brain (what each creative variable did), query (any table; panel_status has the column guide).",
+    "Numbers, all from the panel's own modules (never recompute them): daily_numbers (Overview: spend, funnel, orders, clean profit per day), ad_performance (Meta results per ad / ad set / campaign / page / format with name, status, text and thumbnail: which ads win), ad_image (see an ad's actual picture), economics (break-even ROAS, max CPA, tiers, what-ifs), cod_money (cash-on-delivery money), repeat_orders (repeat COD orders to call), inventory_plan (stock, reorder date, batch sizes, boxes), gates_check (kill/scale gates), creative_brain (what each creative variable did), query (any table; panel_status has the column guide).",
     "Actions: sync_now (fresh data), repeat_check_record, boxes_record, rows_upsert / rows_update; anything that spends money or touches ads stays with the operator.",
     "The house rules (test structure, kill rules, break-even, positioning, BG wording, image safety) are knowledge entries with kind 'sop' or 'decision': read them before advising on ads.",
     "Before planning ads, offers or research, call knowledge_search: the other Claude may already have written the answer.",
@@ -56,7 +56,9 @@ async function handle(msg: Rpc, who: string) {
             if (!tool)
                 return fail(id, -32602, `unknown tool '${params?.name}'`);
             try {
-                const out = await tool.run(params?.arguments || {}, who);
+                const out: any = await tool.run(params?.arguments || {}, who);
+                if (out && Array.isArray(out.__content))
+                    return ok(id, { content: out.__content });
                 return ok(id, { content: [{ type: "text", text: JSON.stringify(out, null, 1) }] });
             }
             catch (e) {

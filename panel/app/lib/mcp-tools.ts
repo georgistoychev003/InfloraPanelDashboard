@@ -240,6 +240,53 @@ export const TOOLS: Tool[] = [
         },
     },
     {
+        name: "ad_image",
+        description: "Look at an ad's image: fetches it fresh from Meta and returns the picture itself (photo ads: the image; video ads: the cover frame), with its name, page, format, headline and the start of its text. Find ads by Meta ad id, exact name, or part of the name (e.g. 'v3-doctor' or 'rec1-06'); use ad_performance first to pick them. Up to 4 ads per call, one Meta call each. Nothing is stored.",
+        inputSchema: obj({
+            ads: { type: "array", items: { type: "string" }, description: "1-4 ad ids or names (part of a name works if it matches one ad)" },
+            size: int("Longest side in px (default 600, max 1080)"),
+        }, ["ads"]), annotations: RO,
+        async run(a) {
+            const token = process.env.META_ADS_TOKEN;
+            need(token, "META_ADS_TOKEN is not set on the server");
+            const wanted: string[] = (Array.isArray(a.ads) ? a.ads : [a.ads]).map(String).filter(Boolean);
+            need(wanted.length >= 1 && wanted.length <= 4, "give 1 to 4 ads");
+            const size = Math.min(Math.max(Number(a.size) || 600, 100), 1080);
+            const catalog = await safeSelect("ads");
+            const content: any[] = [];
+            for (const w of wanted) {
+                const q = w.trim().toLowerCase();
+                let hits = catalog.filter((x: any) => String(x.id) === w.trim() || String(x.name || "").toLowerCase() === q);
+                if (!hits.length)
+                    hits = catalog.filter((x: any) => String(x.name || "").toLowerCase().includes(q));
+                if (hits.length !== 1) {
+                    content.push({ type: "text", text: hits.length ? `'${w}' matches ${hits.length} ads, be more specific: ${hits.slice(0, 15).map((x: any) => x.name).join(", ")}` : `'${w}': no ad with that id or name in the catalog` });
+                    continue;
+                }
+                const ad: any = hits[0];
+                const info = [`${ad.name} (ad ${ad.id})`, `status ${ad.effective_status ?? "?"} · page ${ad.page_name ?? "?"} · format ${ad.format ?? "?"} · campaign ${ad.campaign_name ?? "?"}`,
+                    ad.headline ? `headline: ${ad.headline}` : "", ad.primary_text ? `text: ${String(ad.primary_text).slice(0, 300)}${String(ad.primary_text).length > 300 ? "…" : ""}` : ""].filter(Boolean).join("\n");
+                try {
+                    need(ad.creative_id, "no creative id in the catalog (run sync_now)");
+                    const g = await fetch(`https://graph.facebook.com/v21.0/${ad.creative_id}?${new URLSearchParams({ fields: "thumbnail_url", thumbnail_width: String(size), thumbnail_height: String(size), access_token: token })}`).then((r) => r.json());
+                    need(!g.error, `Meta: ${g.error?.message}`);
+                    need(g.thumbnail_url, "Meta returned no image for this creative");
+                    const r = await fetch(g.thumbnail_url);
+                    const type = r.headers.get("content-type") || "";
+                    need(r.ok && type.startsWith("image/"), `image download failed (HTTP ${r.status})`);
+                    const buf = Buffer.from(await r.arrayBuffer());
+                    need(buf.length <= 3000000, "image too large");
+                    content.push({ type: "text", text: info + (ad.format === "VIDEO" ? "\n(video ad: this is its cover frame)" : "") });
+                    content.push({ type: "image", data: buf.toString("base64"), mimeType: type.split(";")[0] });
+                }
+                catch (e) {
+                    content.push({ type: "text", text: `${info}\nimage: ${(e as Error).message}` });
+                }
+            }
+            return { __content: content };
+        },
+    },
+    {
         name: "creative_brain",
         description: "What every tested creative variable has done across all experiments (format, hook type, desire, avatar, source brand...): spend, purchases, ROAS per value, plus the written learnings from finished experiments. Read before planning a new batch.",
         inputSchema: obj({ variable: str("Only this variable, e.g. 'hook_type'") }), annotations: RO,
