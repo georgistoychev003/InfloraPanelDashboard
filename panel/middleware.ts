@@ -3,7 +3,7 @@ import { SESSION_COOKIE, verifySessionToken } from "./app/lib/session";
 const PUBLIC_PATHS = new Set(["/login", "/api/login", "/api/health"]);
 const KEY_GATED = new Set(["/api/ingest", "/api/mcp"]);
 const SESSION_OR_KEY = new Set(["/api/refresh"]);
-const EXEC_PREFIXES = ["/economics", "/split", "/tests", "/brain", "/map", "/api/exec"];
+const EXEC_PREFIXES = ["/economics", "/split", "/tests", "/brain", "/map", "/winners", "/api/exec"];
 const underExec = (p: string) => EXEC_PREFIXES.some((x) => p === x || p.startsWith(x + "/"));
 export async function middleware(req: NextRequest) {
     const { pathname } = req.nextUrl;

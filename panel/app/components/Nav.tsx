@@ -11,6 +11,7 @@ const ITEMS: {
     { href: "/support", label: "Support" },
     { href: "/inventory", label: "Inventory" },
     { href: "/economics", label: "Economics", exec: true },
+    { href: "/winners", label: "Winners", exec: true },
     { href: "/map", label: "Ad map", exec: true },
 ];
 function ThemeSwitch() {

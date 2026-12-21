@@ -12,6 +12,8 @@ import { findRepeats } from "../../lib/shared/repeats.mjs";
 import { plan as batchPlan } from "../../lib/shared/batch-plan.mjs";
 import { boxStock, pendingBoxes } from "../../lib/shared/boxes.mjs";
 import { evaluate as evaluateGates } from "../../lib/shared/gates.mjs";
+import { TAXONOMY, FREE_FIELDS, DIMENSIONS, cleanTags, autoTags } from "../../lib/shared/creative-tags.mjs";
+import { library, creativeResults, split as splitBy } from "../../lib/shared/winners.mjs";
 export const DATA_TABLES = [
     "orders", "inventory_snapshots", "ad_account_daily", "ad_account_hourly", "metrics_daily", "experiments",
     "batches", "production_batches", "gate_proposals", "competitors", "swipes", "angles", "order_checks", "box_ledger", "ads",
@@ -155,7 +157,7 @@ export const TOOLS: Tool[] = [
         inputSchema: obj({
             from: str("First day YYYY-MM-DD (default 7 days ago)"),
             to: str("Last day YYYY-MM-DD (default today)"),
-            level: str("Group by (default ad)", { enum: ["ad", "adset", "campaign", "code", "page", "format", "angle"] }),
+            level: str("Group by (default ad). Tag levels (angle, message, hook_type, visual_type, narrator) come from the winners-library tags", { enum: ["ad", "adset", "campaign", "code", "page", "format", "length", "angle", "message", "hook_type", "visual_type", "narrator"] }),
             status: str("Only ads with this effective_status, e.g. ACTIVE"),
             campaign: str("Only campaigns whose name contains this (case-insensitive), e.g. TESTING or ZOMBIE"),
             name: str("Only ads whose name contains this"),
@@ -172,7 +174,8 @@ export const TOOLS: Tool[] = [
             const cat = new Map(ads.map((x: any) => [String(x.id), x]));
             const level = a.level || "ad", winRoas = Number(a.winner_roas ?? 2.12);
             const keyFor = (ad: any, m: any) => level === "ad" ? String(m.ad_id) : level === "adset" ? String(m.adset_id || ad.adset_id || "?")
-                : level === "campaign" ? String(m.campaign_id || ad.campaign_id || "?") : String(ad[level === "code" ? "code" : level === "page" ? "page_name" : level] || "(none)");
+                : level === "campaign" ? String(m.campaign_id || ad.campaign_id || "?")
+                    : String((level === "page" ? ad.page_name : level === "length" ? autoTags(ad).length : ad[level]) || "(none)");
             const groups = new Map<string, any>();
             for (const m of metrics) {
                 if (m.date < from || m.date > to)
@@ -284,6 +287,99 @@ export const TOOLS: Tool[] = [
                 }
             }
             return { __content: content };
+        },
+    },
+    {
+        name: "winners",
+        description: "The winners library: what message and visual work for us. Per creative (one Facebook post; zombie copies added together) over a date range (default: all data since 2026-11-17), split by angle, message, visual type, hook, narrator, format, length and page. Each split row: creatives, tested (≥ €5), winners (≥ 2 purchases and ROAS ≥ 2.12), hit rate, spend, purchases, ROAS, cost per sale, share of sales, top winners. Plus the winning creatives with their tags, numbers and copy. Drill down with filters (e.g. angle='doctor-stories'). Look at a winner's picture with ad_image. Probiotic only unless product='iron'.",
+        inputSchema: obj({
+            from: str("First day YYYY-MM-DD (default: all data)"),
+            to: str("Last day YYYY-MM-DD (default today)"),
+            dims: { type: "array", items: { type: "string", enum: [...DIMENSIONS] }, description: "Splits to return (default angle, visual_type, message, hook_type)" },
+            angle: str("Only creatives with this angle"), message: str("Only this message slug"), visual_type: str("Only this visual type"),
+            hook_type: str("Only this hook type"), format: str("Only 'video' or 'image'"), page: str("Only this page name"),
+            winners_only: { type: "boolean", description: "List only winners in `creatives` (default true)" },
+            top: int("How many creatives to list (default 15, max 100)"),
+            winner_roas: { type: "number", description: "ROAS a winner needs (default 2.12)" },
+            min_test: { type: "number", description: "Spend that counts as tested, € (default 5)" },
+            product: str("probiotic (default) or iron", { enum: ["probiotic", "iron"] }),
+            explain: { type: "boolean", description: "Also return the tag definitions" },
+        }), annotations: RO,
+        async run(a) {
+            const [ads, metrics] = await Promise.all([safeSelect("ads"), safeSelect("metrics_daily")]);
+            const lib: any = (library as any)({ ads, metrics, from: a.from || null, to: a.to || null, product: a.product || "probiotic", winRoas: Number(a.winner_roas ?? 2.12), minTest: Number(a.min_test ?? 5), dims: a.dims?.length ? a.dims : ["angle", "visual_type", "message", "hook_type"] });
+            const filters = ["angle", "message", "visual_type", "hook_type", "format", "page"].filter((k) => a[k]);
+            let list = lib.creatives.filter((c: any) => filters.every((k) => String(c[k] || "") === String(a[k])));
+            const splits = filters.length ? Object.fromEntries(Object.keys(lib.splits).map((d) => [d, splitBy(list, d)])) : lib.splits;
+            if (a.winners_only !== false)
+                list = list.filter((c: any) => c.winner);
+            return {
+                range: { from: a.from || "all", to: a.to || today() }, filters: Object.fromEntries(filters.map((k) => [k, a[k]])), totals: lib.totals, splits,
+                creatives: list.slice(0, clampLimit(a.top, 15, 100)).map((c: any) => ({ ...c, ad_ids: undefined, text: c.text ? String(c.text).slice(0, 200) : null })),
+                definitions: a.explain ? { ...TAXONOMY, ...FREE_FIELDS } : undefined,
+                note: lib.totals.untagged_with_spend ? `${lib.totals.untagged_with_spend} creatives with spend have no tags yet: they show as (untagged). Tag them with ads_untagged + ad_image + ads_tag.` : undefined,
+            };
+        },
+    },
+    {
+        name: "ads_untagged",
+        description: "Creatives (one per Facebook post) that have no winners-library tags yet, most spend first, with their text and headline, plus the tag definitions. The tagging routine: call this, look at each with ad_image, then write the tags with ads_tag. New ads arrive with every Meta sync.",
+        inputSchema: obj({ limit: int("Max creatives (default 25, max 100)"), include_unspent: { type: "boolean", description: "Also list creatives that have not spent yet (default false)" } }),
+        annotations: RO,
+        async run(a) {
+            const [ads, metrics] = await Promise.all([safeSelect("ads"), safeSelect("metrics_daily")]);
+            const list = (creativeResults as any)({ ads, metrics, product: "probiotic" }).filter((c: any) => !c.angle && (a.include_unspent || c.spend > 0))
+                .sort((x: any, y: any) => (y.spend || 0) - (x.spend || 0));
+            return {
+                untagged: list.length,
+                creatives: list.slice(0, clampLimit(a.limit, 25, 100)).map((c: any) => ({ creative_id: c.creative_id, name: c.name, format: c.format, page: c.page, spend: c.spend, purchases: c.purchases, headline: c.headline, text: c.text ? String(c.text).slice(0, 900) : null })),
+                definitions: { ...TAXONOMY, ...FREE_FIELDS },
+                rules: "One primary angle = the belief the ad sells. Ties go to doctor-stories, lube-makes-it-worse, not-your-age, customer-voice (the operator's 4 angles). A foreign doctor delivering the reveal is doctor-stories; 'women in country X' with no doctor is foreign-secret. visual_type judges the picture (use ad_image), hook_type only the first line. Reuse existing message slugs (see winners with dims ['message']).",
+            };
+        },
+    },
+    {
+        name: "ads_tag",
+        description: "Write winners-library tags for one or more creatives (angle, message, hook_type, visual_type, narrator, visual_note). Tags apply to every ad that shares the creative (zombie copies included) and survive every Meta sync. Values are checked against the definitions (see ads_untagged or winners explain=true). Logged and signed.",
+        inputSchema: obj({
+            items: {
+                type: "array", description: "1-200 items",
+                items: { type: "object", additionalProperties: false, properties: {
+                        creative_id: { type: "string" }, ad: { type: "string", description: "Ad id or exact ad name, if no creative_id" },
+                        angle: { type: "string" }, message: { type: "string" }, hook_type: { type: "string" }, visual_type: { type: "string" }, narrator: { type: "string" }, visual_note: { type: "string" },
+                    } },
+            },
+        }, ["items"]),
+        annotations: { destructiveHint: false },
+        async run(a, who) {
+            need(Array.isArray(a.items) && a.items.length && a.items.length <= 200, "items must hold 1-200 entries");
+            const ads = await safeSelect("ads");
+            const results: any[] = [];
+            let written = 0;
+            for (const it of a.items) {
+                let cid = it.creative_id;
+                if (!cid && it.ad)
+                    cid = ads.find((x: any) => String(x.id) === String(it.ad) || x.name === it.ad)?.creative_id;
+                if (!cid) {
+                    results.push({ item: it.creative_id || it.ad, error: "creative not found" });
+                    continue;
+                }
+                const { patch, errors } = cleanTags(it);
+                if (errors.length) {
+                    results.push({ creative_id: cid, error: errors.join("; ") });
+                    continue;
+                }
+                if (!Object.keys(patch).length) {
+                    results.push({ creative_id: cid, error: "no tags given" });
+                    continue;
+                }
+                const rows = await db.update("ads", { creative_id: cid }, { ...patch, tagged_by: who, tagged_at: new Date().toISOString() });
+                written += rows.length;
+                results.push({ creative_id: cid, ads_updated: rows.length });
+            }
+            await audit(who, "ads_tag", "ads", { creatives: a.items.length, ads_updated: written });
+            const failed = results.filter((r) => r.error);
+            return { ok: !failed.length, creatives: a.items.length - failed.length, ads_updated: written, errors: failed.length ? failed : undefined };
         },
     },
     {

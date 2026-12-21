@@ -247,7 +247,7 @@ const actOf = (list, ...types) => {
     }
     return 0;
 };
-const nameCode = (name) => { const m = String(name || '').match(/^([a-z]+\d*[a-z]?)-/i); return m ? m[1].toLowerCase() : null; };
+const nameCode = (name) => { const m = String(name || '').replace(/^([A-Z]{1,3} \| )+/, '').match(/^([a-z]+\d*[a-z]?)-/i); return m ? m[1].toLowerCase() : null; };
 function creativeText(c = {}) {
     const s = c.object_story_spec || {}, link = s.link_data || {}, video = s.video_data || {}, feed = c.asset_feed_spec || {};
     return {
