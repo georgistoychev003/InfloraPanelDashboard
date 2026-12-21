@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "./app/lib/session";
 const PUBLIC_PATHS = new Set(["/login", "/api/login", "/api/health"]);
-const KEY_GATED = new Set(["/api/ingest"]);
+const KEY_GATED = new Set(["/api/ingest", "/api/mcp"]);
 const SESSION_OR_KEY = new Set(["/api/refresh"]);
 const EXEC_PREFIXES = ["/economics", "/split", "/tests", "/brain", "/map", "/api/exec"];
 const underExec = (p: string) => EXEC_PREFIXES.some((x) => p === x || p.startsWith(x + "/"));
