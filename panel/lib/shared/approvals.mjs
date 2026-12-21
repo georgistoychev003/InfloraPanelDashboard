@@ -235,7 +235,7 @@ export function draftTagPatches(drafts, ads) {
     for (const d of drafts) {
         if (d.review?.decision !== 'approve' || !['approved', 'staged'].includes(d.status))
             continue;
-        const want = Object.fromEntries(Object.entries({ ...(d.tags || {}), ...(d.lineage || {}) }).filter(([, v]) => v != null && v !== ''));
+        const want = Object.fromEntries(Object.entries({ ...(d.tags || {}), ...(d.lineage || {}), made_by: d.made_by || d.created_by || null }).filter(([, v]) => v != null && v !== ''));
         if (!Object.keys(want).length)
             continue;
         const cids = new Set(draftAds(d, ads).map((a) => a.creative_id).filter(Boolean).map(String));

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Page, Card, Empty, Grid, Stat } from "../components/ui";
 import { safeSelect, eur, num } from "../lib/data";
-import { APPROVALS_SINCE, displayName } from "../lib/drafts";
+import { APPROVALS_SINCE, approvers, displayName } from "../lib/drafts";
 import { experimentTotals } from "../../lib/shared/brain.mjs";
 import { board, unreviewedAds } from "../../lib/shared/approvals.mjs";
 export const dynamic = "force-dynamic";
@@ -31,7 +31,7 @@ function TestCard({ t }: {
             <tbody>{drafts.map((d: any) => (<tr key={d.id}>
                 <td><Link href={`/review#${d.id}`}>{d.id}</Link> {d.name}<div className="muted text-xs">{d.format} · {d.page_name}</div></td>
                 <td><span className={`pill stage-${d.stage}`}>{STAGE[d.stage] || d.stage}</span></td>
-                <td>{displayName(d.created_by || "")}</td>
+                <td>{displayName(d.made_by || d.created_by || "")}{d.made_by && d.made_by !== d.created_by ? <div className="muted text-xs">sent by {displayName(d.created_by)}</div> : null}</td>
                 <td>{d.review?.decision === "approve" ? `${displayName(d.review.by)} · ${when(d.review.at)}` : d.review ? <span className="muted">{d.review.decision === "changes" ? "changes asked" : "rejected"} by {displayName(d.review.by)}</span> : "–"}</td>
                 <td>{d.ads.length ? `${d.ads.length} ad${d.ads.length > 1 ? "s" : ""}, ${d.ads.filter((a: any) => a.effective_status === "ACTIVE").length} on` : "–"}</td>
                 <td className="num">{d.results ? eur(d.results.spend, 0) : "–"}</td>
@@ -44,12 +44,27 @@ function TestCard({ t }: {
         </div>) : <Empty>No ads in this test yet.</Empty>}
     </Card>);
 }
-export default async function Tests() {
+export default async function Tests({ searchParams }: {
+    searchParams: Promise<{
+        by?: string;
+    }>;
+}) {
+    const sp = await searchParams;
+    const people = approvers();
+    const by = sp.by && people.includes(sp.by) ? sp.by : null;
+    const maker = (d: any) => d.made_by || d.created_by;
     const [tests, drafts, ads, metrics, batches, exps, proposals] = await Promise.all([
         safeSelect("tests"), safeSelect("ad_drafts"), safeSelect("ads"), safeSelect("metrics_daily"),
         safeSelect("batches"), safeSelect("experiments"), safeSelect("gate_proposals", { order: "created_at.desc", limit: 100 }),
     ]);
-    const list: any[] = (board as any)({ tests: [...tests].sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at))), drafts, ads, metrics });
+    const full: any[] = (board as any)({ tests: [...tests].sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at))), drafts, ads, metrics });
+    const everyAd = full.flatMap((t) => t.drafts).filter((d: any) => d.stage !== "withdrawn");
+    const perPerson = people.map((p) => {
+        const mine = everyAd.filter((d: any) => maker(d) === p), res = mine.map((d: any) => d.results).filter(Boolean);
+        const spend = res.reduce((n: number, r: any) => n + (r.spend || 0), 0), sales = res.reduce((n: number, r: any) => n + (r.purchases || 0), 0);
+        return { p, ads: mine.length, waiting: mine.filter((d: any) => ["in_review", "approved"].includes(d.stage)).length, live: mine.filter((d: any) => d.stage === "live").length, spend, sales };
+    });
+    const list = by ? full.map((t) => ({ ...t, drafts: t.drafts.filter((d: any) => maker(d) === by) })).filter((t) => t.drafts.length) : full;
     const open = list.filter((t) => t.status !== "decided"), decided = list.filter((t) => t.status === "decided");
     const all = list.flatMap((t) => t.drafts);
     const unreviewed: any[] = (unreviewedAds as any)({ drafts, ads, since: APPROVALS_SINCE });
@@ -63,6 +78,15 @@ export default async function Tests() {
         <Stat label="Live ads from tests" value={live} tone={live ? "good" : undefined}/>
         <Stat label="Live without approval" value={unreviewed.length} tone={unreviewed.length ? "bad" : "good"} hint={`new posts since ${when(APPROVALS_SINCE)}`}/>
       </Grid>
+
+      <Card title="Who made what" right={<span style={{ display: "flex", gap: 6 }}>
+        <Link href="/tests" className="pill" style={!by ? { fontWeight: 700, outline: "2px solid currentColor" } : undefined}>Everyone</Link>
+        {people.map((p) => <Link key={p} href={`/tests?by=${encodeURIComponent(p)}`} className="pill" style={by === p ? { fontWeight: 700, outline: "2px solid currentColor" } : undefined}>{displayName(p)}</Link>)}
+      </span>}>
+        <table><thead><tr><th>Made by</th><th className="num">Ads</th><th className="num">Waiting</th><th className="num">Live</th><th className="num">Spend</th><th className="num">Sales</th><th className="num">€/sale</th></tr></thead>
+          <tbody>{perPerson.map((r) => <tr key={r.p}><td><Link href={`/tests?by=${encodeURIComponent(r.p)}`}>{displayName(r.p)}</Link></td><td className="num">{r.ads}</td><td className="num">{r.waiting}</td><td className="num">{r.live}</td><td className="num">{eur(r.spend, 0)}</td><td className="num">{r.sales}</td><td className="num">{r.sales ? eur(r.spend / r.sales) : "–"}</td></tr>)}</tbody></table>
+        <p className="muted text-xs mt-2">Ads that went through Review (since {when(APPROVALS_SINCE)}). All ads, older ones included: Winners, “Made by”.{by ? ` Showing only ${displayName(by)}'s ads below.` : ""}</p>
+      </Card>
 
       {unreviewed.length > 0 && (<Card title="Ads that went live without an approved draft">
           <p className="muted text-xs mb-2">New posts in Meta that match no approved draft. Check them, then submit them as drafts so they get read and tracked.</p>

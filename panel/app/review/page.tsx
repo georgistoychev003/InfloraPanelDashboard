@@ -3,10 +3,24 @@ import { Page, Card, Empty } from "../components/ui";
 import { safeSelect } from "../lib/data";
 import { approvers, displayName, withNames } from "../lib/drafts";
 import { ReviewCard } from "./ReviewCard";
+import { setMaker } from "./actions";
 import { contentHash, copyWarnings, isCleared } from "../../lib/shared/approvals.mjs";
 export const dynamic = "force-dynamic";
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString("en-GB", { timeZone: "Europe/Sofia", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "–");
 const STATUS: Record<string, string> = { draft: "draft", in_review: "waiting for review", changes_requested: "changes requested", rejected: "rejected", approved: "approved, not staged yet", staged: "staged", withdrawn: "withdrawn" };
+function MakerForm({ d, people }: {
+    d: any;
+    people: {
+        id: string;
+        label: string;
+    }[];
+}) {
+    return (<form key={d.made_by || d.created_by} action={setMaker} style={{ display: "inline-flex", gap: 6, alignItems: "center" }}>
+      <input type="hidden" name="id" value={d.id}/>
+      <select name="made_by" defaultValue={d.made_by || d.created_by} aria-label="Who made this ad">{people.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select>
+      <button className="btn-ghost" type="submit">Save</button>
+    </form>);
+}
 function DraftBlock({ d, test, decide, people }: {
     d: any;
     test: any;
@@ -24,7 +38,10 @@ function DraftBlock({ d, test, decide, people }: {
       <div id={d.id} style={{ scrollMarginTop: 80 }}/>
       <dl className="kv mb-4">
         <dt>Test</dt><dd>{test ? <><Link href={`/tests#${test.id}`}>{test.id} · {test.title}</Link><div className="muted">{test.hypothesis}</div></> : d.test_id || "–"}</dd>
-        <dt>Made by</dt><dd>{displayName(d.created_by)} · {when(d.created_at)}{d.submitted_at ? ` · sent for review ${when(d.submitted_at)}` : ""}</dd>
+        <dt>Made by</dt><dd>
+          <MakerForm d={d} people={people}/>
+          <div className="muted">{(d.made_by || d.created_by) !== d.created_by ? `sent in by ${displayName(d.created_by)}'s Claude · ` : ""}{when(d.created_at)}{d.submitted_at ? ` · sent for review ${when(d.submitted_at)}` : ""}</div>
+        </dd>
         {tags.length > 0 && <><dt>Tags</dt><dd>{tags.map(([k, v]) => <span key={k} className="pill" style={{ marginRight: 4 }}>{k.replace("_type", "")}: {String(v)}</span>)}</dd></>}
         {d.source && <><dt>Source</dt><dd>{d.source}</dd></>}
         {d.notes && <><dt>Notes</dt><dd style={{ whiteSpace: "pre-wrap" }}>{d.notes}</dd></>}
@@ -71,8 +88,9 @@ export default async function Review() {
         </details>)}
       {done.length > 0 && (<details className="card">
           <summary className="font-semibold">Recently decided ({done.length})</summary>
+          <p className="muted text-xs mt-1">Wrong maker? Pick the right person and Save: the ad's Meta ads are corrected too.</p>
           <table className="mt-3"><thead><tr><th>Ad</th><th>Status</th><th>Made by</th><th>Reviewed by</th><th>When</th><th>Note</th></tr></thead>
-            <tbody>{done.map((d: any) => <tr key={d.id}><td>{d.id} · {d.name}</td><td><span className={`pill stage-${d.status}`}>{STATUS[d.status]}</span></td><td>{displayName(d.created_by)}</td><td>{d.review ? displayName(d.review.by) : "–"}</td><td>{when(d.review?.at)}</td><td style={{ maxWidth: 320 }}>{d.review?.note || ""}</td></tr>)}</tbody></table>
+            <tbody>{done.map((d: any) => <tr key={d.id}><td>{d.id} · {d.name}</td><td><span className={`pill stage-${d.status}`}>{STATUS[d.status]}</span></td><td><MakerForm d={d} people={people}/></td><td>{d.review ? displayName(d.review.by) : "–"}</td><td>{when(d.review?.at)}</td><td style={{ maxWidth: 320 }}>{d.review?.note || ""}</td></tr>)}</tbody></table>
         </details>)}
     </Page>);
 }

@@ -64,6 +64,7 @@ export function creativeResults({ ads = [], metrics = [], from = null, to = null
             narrator: rep.narrator || null, visual_note: rep.visual_note || null,
             source: sourceOf(rep), source_root: rootOf(rep), source_kind: rep.source_kind || null, source_ad_id: rep.source_ad_id || null,
             source_page: rep.source_page || null, source_family: rep.source_family || null, source_days: rep.source_days ?? null, own_parent: rep.own_parent || null,
+            made_by: rep.made_by || c.ads.find((a) => a.made_by)?.made_by || null,
             headline: rep.headline || null, text: rep.primary_text || null, post_id: rep.post_id || null, created: rep.created_time || null,
             spend: r2(c.spend), impressions: c.impressions, link_clicks: c.link_clicks, lpv: c.lpv, atc: c.atc, ic: c.ic,
             purchases: c.purchases, revenue: r2(c.revenue), roas: r2(roas), cpa: r2(c.purchases ? c.spend / c.purchases : null),
@@ -78,7 +79,7 @@ export function split(creatives, dim) {
     const G = new Map();
     if (dim === 'source_page')
         creatives = creatives.filter((c) => c.source_page);
-    const none = dim === 'source' || dim === 'source_root' ? '(no record)' : '(untagged)';
+    const none = dim === 'source' || dim === 'source_root' ? '(no record)' : dim === 'made_by' ? '(not recorded)' : '(untagged)';
     for (const c of creatives) {
         const v = c[dim] || none;
         const g = G.get(v) || { value: v, creatives: 0, tested: 0, winners: 0, spend: 0, purchases: 0, revenue: 0, atc: 0, top: [] };

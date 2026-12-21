@@ -14,6 +14,9 @@ import { boxStock, pendingBoxes } from "../../lib/shared/boxes.mjs";
 import { evaluate as evaluateGates } from "../../lib/shared/gates.mjs";
 import { TAXONOMY, FREE_FIELDS, DIMENSIONS, cleanTags, autoTags, cleanSource, FAMILIES, MAIN_FAMILY, familyLabel } from "../../lib/shared/creative-tags.mjs";
 import { sourcesReport } from "../../lib/shared/sources.mjs";
+import { personKey, peopleList } from "../../lib/shared/people.mjs";
+const makerOf = (v: unknown) => (personKey as (x: unknown) => string | null)(v);
+const MADE_BY = () => ({ type: "string", description: `Who made the ad (copy, image, video): ${(peopleList as any)().map((p: any) => `${p.key} (${p.name})`).join(", ")}` });
 const adLibraryIdOf = (v: unknown) => ((cleanSource as any)({ source_ad_id: v }).patch.source_ad_id as string | undefined);
 import { library, creativeResults, split as splitBy } from "../../lib/shared/winners.mjs";
 import { board, unreviewedAds, isCleared, contentHash, nextId, copyWarnings, HOUSE_RULES, TEST_STATUSES, VERDICTS, DRAFT_STATUSES } from "../../lib/shared/approvals.mjs";
@@ -211,7 +214,7 @@ export const TOOLS: Tool[] = [
         inputSchema: obj({
             from: str("First day YYYY-MM-DD (default 7 days ago)"),
             to: str("Last day YYYY-MM-DD (default today)"),
-            level: str("Group by (default ad). Tag levels (angle, message, hook_type, visual_type, narrator) come from the winners-library tags", { enum: ["ad", "adset", "campaign", "code", "page", "format", "length", "angle", "message", "hook_type", "visual_type", "narrator"] }),
+            level: str("Group by (default ad). Tag levels (angle, message, hook_type, visual_type, narrator) come from the winners-library tags", { enum: ["ad", "adset", "campaign", "code", "page", "format", "length", "angle", "message", "hook_type", "visual_type", "narrator", "made_by", "source_kind"] }),
             status: str("Only ads with this effective_status, e.g. ACTIVE"),
             campaign: str("Only campaigns whose name contains this (case-insensitive), e.g. TESTING or ZOMBIE"),
             name: str("Only ads whose name contains this"),
@@ -352,6 +355,7 @@ export const TOOLS: Tool[] = [
             dims: { type: "array", items: { type: "string", enum: [...DIMENSIONS] }, description: "Splits to return (default angle, visual_type, message, hook_type, source). source = competitor family / other competitor / our own iteration / original; source_root = what an iteration traces back to; source_page = the competitor page" },
             angle: str("Only creatives with this angle"), message: str("Only this message slug"), visual_type: str("Only this visual type"),
             hook_type: str("Only this hook type"), format: str("Only 'video' or 'image'"), page: str("Only this page name"),
+            made_by: str("Only ads this person made (person key or name)"),
             source: str(`Only creatives from this source: ${Object.values(FAMILIES).map((f: any) => `'${f.label}'`).join(", ")}${Object.keys(FAMILIES).length ? ", " : ""}'other competitor', 'our own iteration' or 'original'`),
             winners_only: { type: "boolean", description: "List only winners in `creatives` (default true)" },
             top: int("How many creatives to list (default 15, max 100)"),
@@ -363,7 +367,9 @@ export const TOOLS: Tool[] = [
         async run(a) {
             const [ads, metrics] = await Promise.all([safeSelect("ads"), safeSelect("metrics_daily")]);
             const lib: any = (library as any)({ ads, metrics, from: a.from || null, to: a.to || null, product: a.product || "probiotic", winRoas: Number(a.winner_roas ?? 2.12), minTest: Number(a.min_test ?? 5), dims: a.dims?.length ? a.dims : ["angle", "visual_type", "message", "hook_type", "source"] });
-            const filters = ["angle", "message", "visual_type", "hook_type", "format", "page", "source"].filter((k) => a[k]);
+            if (a.made_by)
+                a.made_by = makerOf(a.made_by) || a.made_by;
+            const filters = ["angle", "message", "visual_type", "hook_type", "format", "page", "source", "made_by"].filter((k) => a[k]);
             let list = lib.creatives.filter((c: any) => filters.every((k) => String(c[k] || "") === String(a[k])));
             const splits = filters.length ? Object.fromEntries(Object.keys(lib.splits).map((d) => [d, splitBy(list, d)])) : lib.splits;
             if (a.winners_only !== false)
@@ -402,7 +408,7 @@ export const TOOLS: Tool[] = [
                 items: { type: "object", additionalProperties: false, properties: {
                         creative_id: { type: "string" }, ad: { type: "string", description: "Ad id or exact ad name, if no creative_id" },
                         angle: { type: "string" }, message: { type: "string" }, hook_type: { type: "string" }, visual_type: { type: "string" }, narrator: { type: "string" }, visual_note: { type: "string" },
-                        ...SOURCE_PROPS,
+                        ...SOURCE_PROPS, made_by: MADE_BY(),
                     } },
             },
         }, ["items"]),
@@ -421,7 +427,14 @@ export const TOOLS: Tool[] = [
                     continue;
                 }
                 const t = cleanTags(it), src = (cleanSource as any)(it);
-                const patch = { ...t.patch, ...src.patch }, errors = [...t.errors, ...src.errors];
+                const patch: Record<string, unknown> = { ...t.patch, ...src.patch }, errors = [...t.errors, ...src.errors];
+                if (it.made_by) {
+                    const k = makerOf(it.made_by);
+                    if (k)
+                        patch.made_by = k;
+                    else
+                        errors.push(`made_by '${it.made_by}' is not one of: ${(peopleList as any)().map((p: any) => p.key).join(", ")}`);
+                }
                 if (errors.length) {
                     results.push({ creative_id: cid, error: errors.join("; ") });
                     continue;
@@ -465,6 +478,7 @@ export const TOOLS: Tool[] = [
         inputSchema: obj({
             status: str("Only tests with this status", { enum: [...TEST_STATUSES] }),
             test_id: str("Only this test"),
+            made_by: str("Only ads this person made"),
             with_text: { type: "boolean", description: "Include each ad's full primary text (default: first 200 characters)" },
         }), annotations: RO,
         async run(a) {
@@ -476,7 +490,7 @@ export const TOOLS: Tool[] = [
                 list = list.filter((t) => t.id === a.test_id);
             const cut = (s: unknown) => (a.with_text ? s : s ? String(s).slice(0, 200) : s);
             return {
-                tests: list.map((t) => ({ ...t, drafts: t.drafts.map((d: any) => ({ id: d.id, name: d.name, stage: d.stage, created_by: d.created_by, created_at: d.created_at, page_name: d.page_name, format: d.format, primary_text: cut(d.primary_texts?.[0]), headline: d.headlines?.[0] || null, tags: d.tags || null, review: d.review || null, reviews: (d.reviews || []).length, ads: d.ads, results: d.results, hint: d.hint, verdict: d.verdict || null, learning: d.learning || null })) })),
+                tests: list.map((t) => ({ ...t, drafts: t.drafts.filter((d: any) => !a.made_by || (d.made_by || d.created_by) === makerOf(a.made_by)).map((d: any) => ({ id: d.id, name: d.name, stage: d.stage, made_by: d.made_by || d.created_by, created_by: d.created_by, created_at: d.created_at, page_name: d.page_name, format: d.format, primary_text: cut(d.primary_texts?.[0]), headline: d.headlines?.[0] || null, tags: d.tags || null, review: d.review || null, reviews: (d.reviews || []).length, ads: d.ads, results: d.results, hint: d.hint, verdict: d.verdict || null, learning: d.learning || null })) })),
                 unreviewed_ads: (unreviewedAds as any)({ drafts, ads, since: APPROVALS_SINCE }),
                 approvals_since: APPROVALS_SINCE,
             };
@@ -561,6 +575,7 @@ export const TOOLS: Tool[] = [
             angle: str("Winners-library angle"), message: str("Message slug"), hook_type: str("Hook type"), visual_type: str("Visual type"), narrator: str("Narrator"),
             source: str("Where it comes from, in words (optional; the structured fields below are what the library counts)"),
             ...SOURCE_PROPS,
+            made_by: { ...MADE_BY(), description: `${MADE_BY().description}. Default: the person whose Claude submits it. Set it when you submit ads someone else made` },
             notes: str("Anything the reviewer should know"),
             submit: { type: "boolean", description: "Send to review now (default true)" },
         }, ["test_id", "name", "page", "format", "link_url"]),
@@ -577,7 +592,10 @@ export const TOOLS: Tool[] = [
             const src = (cleanSource as any)(a);
             need(!src.errors.length, `source: ${src.errors.join("; ")}`);
             need(src.patch.source_kind, "say where the ad comes from: source_ad_id (the Ad Library id or link it adapts), own_parent (our ad it carries forward) or source_kind='original'");
+            const maker = a.made_by ? makerOf(a.made_by) : who;
+            need(maker, `made_by '${a.made_by}' is not one of: ${(peopleList as any)().map((p: any) => `${p.key} (${p.name})`).join(", ")}`);
             const d = await createDraft({
+                made_by: maker,
                 test_id: test.id, name: String(a.name).slice(0, 120), page_id: page.id, page_name: page.name, format: a.format,
                 primary_texts: primary, headlines: textList(a.headline, a.headlines), descriptions: textList(null, a.descriptions),
                 link_url: String(a.link_url).trim(), tags: Object.keys(tags).length ? tags : null, lineage: src.patch, source: a.source || null, notes: a.notes ? String(a.notes).slice(0, 1500) : null,
@@ -606,7 +624,7 @@ export const TOOLS: Tool[] = [
             media_add: { type: "array", items: { type: "object", additionalProperties: false, properties: { url: { type: "string" }, base64: { type: "string" }, mime: { type: "string" }, filename: { type: "string" } } } },
             media_remove: { type: "array", items: { type: "string" }, description: "File names (draft_get media[].file) to drop" },
             angle: str("Angle"), message: str("Message"), hook_type: str("Hook type"), visual_type: str("Visual type"), narrator: str("Narrator"),
-            source: str("Source in words"), ...SOURCE_PROPS, notes: str("Notes for the reviewer"),
+            source: str("Source in words"), ...SOURCE_PROPS, made_by: { ...MADE_BY(), description: `${MADE_BY().description}. Can be corrected on any draft, staged ones included` }, notes: str("Notes for the reviewer"),
             submit: { type: "boolean", description: "Send to review" },
             withdraw: { type: "boolean", description: "Take it off the board (kept for the record)" },
             verdict: str("For a staged ad: winner | loser | mixed | untested", { enum: [...VERDICTS] }),
@@ -637,6 +655,11 @@ export const TOOLS: Tool[] = [
                 patch.link_url = String(a.link_url).trim();
             if (a.source !== undefined)
                 patch.source = a.source;
+            if (a.made_by) {
+                const k = makerOf(a.made_by);
+                need(k, `made_by '${a.made_by}' is not a known person`);
+                patch.made_by = k;
+            }
             if (a.notes !== undefined)
                 patch.notes = String(a.notes).slice(0, 1500);
             const tagIn = Object.fromEntries(["angle", "message", "hook_type", "visual_type", "narrator"].filter((k) => a[k] !== undefined).map((k) => [k, a[k]]));
@@ -690,7 +713,7 @@ export const TOOLS: Tool[] = [
         description: "Ads waiting or decided: filter by status (in_review = waiting for a founder; changes_requested = the reviewer's note says what to fix; approved = cleared, waiting to be staged by the operator's Claude Code; staged; rejected; draft), by test or by who made it. Each with the latest review (who, when, decision, note).",
         inputSchema: obj({
             status: { type: "array", items: { type: "string", enum: DRAFT_STATUSES as unknown as string[] }, description: "Statuses to include (default all but withdrawn)" },
-            test_id: str("Only this test"), created_by: str("Only drafts made by this person (the name their MCP token signs with)"),
+            test_id: str("Only this test"), created_by: str("Only drafts submitted by this person (the name their MCP token signs with)"), made_by: str("Only drafts this person made"),
             limit: int("Max drafts (default 50)"),
         }), annotations: RO,
         async run(a) {
@@ -699,13 +722,17 @@ export const TOOLS: Tool[] = [
                 list = list.filter((d: any) => d.test_id === a.test_id);
             if (a.created_by)
                 list = list.filter((d: any) => d.created_by === a.created_by);
+            if (a.made_by) {
+                const k = makerOf(a.made_by);
+                list = list.filter((d: any) => (d.made_by || d.created_by) === k);
+            }
             list.sort((x: any, y: any) => String(y.updated_at || y.created_at).localeCompare(String(x.updated_at || x.created_at)));
             const counts: Record<string, number> = {};
             for (const d of await safeSelect("ad_drafts"))
                 counts[d.status] = (counts[d.status] || 0) + 1;
             return {
                 counts, drafts: list.slice(0, clampLimit(a.limit, 50, 500)).map((d: any) => ({
-                    id: d.id, test_id: d.test_id, name: d.name, status: d.status, cleared: isCleared(d), created_by: d.created_by, created_at: d.created_at, page_name: d.page_name, format: d.format,
+                    id: d.id, test_id: d.test_id, name: d.name, status: d.status, cleared: isCleared(d), made_by: d.made_by || d.created_by, created_by: d.created_by, created_at: d.created_at, page_name: d.page_name, format: d.format,
                     primary_text: d.primary_texts?.[0] ? String(d.primary_texts[0]).slice(0, 300) : null, headline: d.headlines?.[0] || null, media: (d.media || []).length,
                     review: d.review || (d.reviews || []).at(-1) || null, staged: d.staged || null, warnings: copyWarnings(d),
                 })),

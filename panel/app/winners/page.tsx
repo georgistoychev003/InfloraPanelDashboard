@@ -3,6 +3,7 @@ import { safeSelect, eur, num, pct } from "../lib/data";
 import { library, split as splitBy } from "../../lib/shared/winners.mjs";
 import { TAXONOMY, MAIN_FAMILY, familyLabel } from "../../lib/shared/creative-tags.mjs";
 import { sourcesReport } from "../../lib/shared/sources.mjs";
+import { approvers, displayName } from "../lib/drafts";
 export const dynamic = "force-dynamic";
 type SP = Promise<{
     r?: string;
@@ -11,14 +12,15 @@ type SP = Promise<{
     message?: string;
     hook_type?: string;
     source?: string;
+    made_by?: string;
 }>;
 const RANGES: Record<string, {
     label: string;
     days: number | null;
 }> = { all: { label: "All time", days: null }, "30": { label: "Last 30 days", days: 30 }, "7": { label: "Last 7 days", days: 7 } };
-const FILTERS = ["angle", "visual_type", "message", "hook_type", "source"] as const;
-const DIMS = ["angle", "visual_type", "source", "message", "hook_type", "narrator", "format", "length", "page", "source_root", "source_page"] as const;
-const LABEL: Record<string, string> = { angle: "Angle", visual_type: "Visual", message: "Message", hook_type: "Hook", narrator: "Narrator", format: "Format", length: "Length", page: "Page", source: "Made from", source_root: "Body traces back to", source_page: "Competitor page" };
+const FILTERS = ["angle", "visual_type", "message", "hook_type", "source", "made_by"] as const;
+const DIMS = ["made_by", "angle", "visual_type", "source", "message", "hook_type", "narrator", "format", "length", "page", "source_root", "source_page"] as const;
+const LABEL: Record<string, string> = { angle: "Angle", visual_type: "Visual", message: "Message", hook_type: "Hook", narrator: "Narrator", format: "Format", length: "Length", page: "Page", source: "Made from", source_root: "Body traces back to", source_page: "Competitor page", made_by: "Made by" };
 const sofiaDay = (d: Date) => d.toLocaleDateString("sv-SE", { timeZone: "Europe/Sofia" });
 const shortDay = (d?: string | null) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "–");
 export default async function Winners({ searchParams }: {
@@ -32,7 +34,7 @@ export default async function Winners({ searchParams }: {
     const src: any = (sourcesReport as any)({ creatives: lib.creatives, swipes, drafts, family: MAIN_FAMILY, limit: 15 });
     const famName = familyLabel(MAIN_FAMILY) || "Competitor";
     const active = FILTERS.filter((k) => sp[k]);
-    const pool = lib.creatives.filter((c: any) => active.every((k) => String(c[k] || (k === "source" ? "(no record)" : "(untagged)")) === sp[k]));
+    const pool = lib.creatives.filter((c: any) => active.every((k) => String(c[k] || (k === "source" ? "(no record)" : k === "made_by" ? "(not recorded)" : "(untagged)")) === sp[k]));
     const splits: Record<string, any[]> = active.length ? Object.fromEntries(Object.keys(lib.splits).map((d) => [d, (splitBy as any)(pool, d)])) : lib.splits;
     const winners = pool.filter((c: any) => c.winner);
     const T = lib.totals;
@@ -57,7 +59,10 @@ export default async function Winners({ searchParams }: {
       </div>
       <p style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "0 0 12px" }}>
         {Object.entries(RANGES).map(([k, v]) => <Link key={k} href={qs({ r: k === "all" ? null : k })} className="pill" style={k === rk ? { fontWeight: 700, outline: "2px solid currentColor" } : undefined}>{v.label}</Link>)}
-        {active.map((k) => <Link key={k} href={qs({ [k]: null })} className="pill" title="Remove filter">{LABEL[k]}: {sp[k]} ✕</Link>)}
+        {active.map((k) => <Link key={k} href={qs({ [k]: null })} className="pill" title="Remove filter">{LABEL[k]}: {k === "made_by" ? displayName(sp[k]!) : sp[k]} ✕</Link>)}
+        <span className="muted" style={{ alignSelf: "center", marginLeft: 8 }}>Made by:</span>
+        <Link href={qs({ made_by: null })} className="pill" style={!sp.made_by ? { fontWeight: 700, outline: "2px solid currentColor" } : undefined}>Everyone</Link>
+        {approvers().map((p) => <Link key={p} href={qs({ made_by: p })} className="pill" style={sp.made_by === p ? { fontWeight: 700, outline: "2px solid currentColor" } : undefined}>{displayName(p)}</Link>)}
       </p>
 
       <section className="headline">
@@ -80,7 +85,7 @@ export default async function Winners({ searchParams }: {
           <div className="scroll-x"><table>
             <thead><tr><th>{LABEL[dim]}</th><th className="num">Posts</th><th className="num">Tested</th><th className="num">Winners</th><th className="num">Hit rate</th><th className="num">Spend</th><th className="num">Sales</th><th className="num">Share of sales</th><th className="num">€ a sale</th><th className="num">ROAS</th><th>Top winners</th></tr></thead>
             <tbody>{(splits[dim] || []).slice(0, dim === "message" ? 20 : 50).map((r: any) => (<tr key={r.value}>
-                <td title={help(dim, r.value)}>{(FILTERS as readonly string[]).includes(dim) ? <Link href={qs({ [dim]: r.value })}>{r.value}</Link> : r.value}</td>
+                <td title={help(dim, r.value)}>{(FILTERS as readonly string[]).includes(dim) ? <Link href={qs({ [dim]: r.value })}>{dim === "made_by" && r.value !== "(not recorded)" ? displayName(r.value) : r.value}</Link> : r.value}</td>
                 <td className="num">{r.creatives}</td><td className="num">{r.tested}</td><td className="num">{r.winners}</td>
                 <td className="num">{r.hit_rate == null ? "–" : pct(r.hit_rate)}</td><td className="num">{eur(r.spend, 0)}</td><td className="num"><strong>{r.purchases}</strong></td>
                 <td className="num">{pct(r.share_of_sales)}</td><td className="num">{r.cpa == null ? "–" : eur(r.cpa)}</td><td className="num">{r.roas == null ? "–" : num(r.roas)}</td>
@@ -121,7 +126,7 @@ export default async function Winners({ searchParams }: {
         {winners.slice(0, 60).map((c: any) => (<div className="card" key={c.creative_id || c.name} style={{ padding: 10 }}>
             {c.creative_id && <img src={`/api/exec/ad-image/${c.creative_id}?s=360`} alt={c.visual_note || c.name} loading="lazy" style={{ width: "100%", aspectRatio: "1 / 1", objectFit: "cover", borderRadius: 6, background: "#eee" }}/>}
             <div style={{ fontWeight: 600, marginTop: 8, wordBreak: "break-word" }}>{c.name}</div>
-            <div className="muted" style={{ fontSize: 12 }}>{c.page} · {c.format} · {c.length.replace(/ \(.*\)$/, "")} · {c.status === "ACTIVE" ? "running" : "off"} · {shortDay(c.first_day)}–{shortDay(c.last_day)} ({c.days_with_spend} days)</div>
+            <div className="muted" style={{ fontSize: 12 }}>{c.made_by ? `by ${displayName(c.made_by)} · ` : ""}{c.page} · {c.format} · {c.length.replace(/ \(.*\)$/, "")} · {c.status === "ACTIVE" ? "running" : "off"} · {shortDay(c.first_day)}–{shortDay(c.last_day)} ({c.days_with_spend} days)</div>
             <div style={{ display: "flex", gap: 4, flexWrap: "wrap", margin: "6px 0" }}>
               {(["angle", "visual_type", "message", "hook_type", "source"] as const).map((k) => c[k] ? <Link key={k} href={qs({ [k]: c[k] })} className="pill" style={{ fontSize: 11 }} title={`${LABEL[k]}: ${help(k, c[k])}`}>{c[k]}</Link> : null)}
             </div>

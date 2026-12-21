@@ -21,7 +21,8 @@ export function approvers(): string[] {
     const names = (process.env.MCP_TOKENS || "").split(",").map((p) => p.slice(0, p.indexOf(":")).trim()).filter(Boolean);
     return [...new Set(names)];
 }
-export const displayName = (n: string) => (n === "cofounder" ? "Co-founder" : n.charAt(0).toUpperCase() + n.slice(1));
+import { personName } from "../../lib/shared/people.mjs";
+export const displayName = (n: string) => (personName as (k: string) => string)(n);
 export async function loadDrafts() { return safeSelect("ad_drafts"); }
 export async function getDraft(id: string) { return (await safeSelect("ad_drafts")).find((d: any) => d.id === id) || null; }
 export async function pages(): Promise<{

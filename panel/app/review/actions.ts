@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { db } from "../lib/data";
 import { sessionClaims } from "../lib/auth";
 import { approvers, audit, getDraft } from "../lib/drafts";
-import { contentHash, DECISIONS } from "../../lib/shared/approvals.mjs";
+import { contentHash, DECISIONS, draftAds } from "../../lib/shared/approvals.mjs";
 export type ReviewState = {
     ok?: string;
     error?: string;
@@ -55,4 +55,25 @@ export async function reviewDraft(_prev: ReviewState, form: FormData): Promise<R
     revalidatePath("/review");
     revalidatePath("/tests");
     return { ok: decision === "approve" ? `${id} approved. The operator's Claude Code can stage it now.` : decision === "changes" ? `${id} sent back with your note.` : `${id} rejected.` };
+}
+export async function setMaker(form: FormData): Promise<void> {
+    const claims = await sessionClaims();
+    if (claims?.role !== "exec")
+        return;
+    const id = String(form.get("id") || ""), made_by = String(form.get("made_by") || "");
+    if (!approvers().includes(made_by))
+        return;
+    const d = await getDraft(id);
+    if (!d || (d.made_by || d.created_by) === made_by)
+        return;
+    const at = new Date().toISOString();
+    await db.upsert("ad_drafts", [{ ...d, made_by, history: [...(d.history || []), { at, by: "panel", action: "made_by", from: d.made_by || d.created_by, to: made_by }], updated_at: at }], "id");
+    const ads = await db.select("ads");
+    const cids = new Set((draftAds as any)(d, ads).map((a: any) => String(a.creative_id)).filter(Boolean));
+    for (const cid of cids)
+        await db.update("ads", { creative_id: cid }, { made_by });
+    await audit("panel", "draft_made_by", "ad_drafts", { id, made_by, creatives: cids.size });
+    revalidatePath("/review");
+    revalidatePath("/tests");
+    revalidatePath("/winners");
 }

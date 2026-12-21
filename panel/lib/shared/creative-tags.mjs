@@ -172,4 +172,4 @@ export function cleanSource(input = {}) {
         patch.source_kind = 'own';
     return { patch, errors };
 }
-export const DIMENSIONS = ['angle', 'message', 'hook_type', 'visual_type', 'narrator', 'format', 'length', 'page', 'source', 'source_root', 'source_page'];
+export const DIMENSIONS = ['angle', 'message', 'hook_type', 'visual_type', 'narrator', 'format', 'length', 'page', 'source', 'source_root', 'source_page', 'made_by'];
