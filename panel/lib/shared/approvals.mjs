@@ -238,12 +238,10 @@ export function draftTagPatches(drafts, ads) {
         const want = Object.fromEntries(Object.entries({ ...(d.tags || {}), ...(d.lineage || {}) }).filter(([, v]) => v != null && v !== ''));
         if (!Object.keys(want).length)
             continue;
-        const byCreative = new Map();
-        for (const a of draftAds(d, ads))
-            if (a.creative_id && !byCreative.has(String(a.creative_id)))
-                byCreative.set(String(a.creative_id), a);
-        for (const [cid, row] of byCreative) {
-            const patch = Object.fromEntries(Object.entries(want).filter(([k]) => row[k] == null || row[k] === ''));
+        const cids = new Set(draftAds(d, ads).map((a) => a.creative_id).filter(Boolean).map(String));
+        for (const cid of cids) {
+            const copies = ads.filter((a) => String(a.creative_id) === cid);
+            const patch = Object.fromEntries(Object.entries(want).filter(([k]) => copies.every((r) => r[k] == null || r[k] === '')));
             if (Object.keys(patch).length)
                 out.push({ creative_id: cid, draft: d.id, patch });
         }
