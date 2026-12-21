@@ -495,7 +495,7 @@ export const TOOLS: Tool[] = [
     },
     {
         name: "draft_submit",
-        description: "Submit a new ad for approval. It is not staged until a founder (either one, own ads included) opens the panel's /review page, reads the full copy and, for a video, watches it to the end, then clicks Approve. Give the exact copy that will run (primary text, headline), the page, the link, and the media: links to the files (e.g. a Higgsfield result URL) or base64. Tags feed the winners library. Returns warnings (em dashes, headline over 27 characters). The draft goes to in_review when it has its media; otherwise it stays a draft until draft_update(submit=true). Logged.",
+        description: "Submit a new ad for approval. It is not staged until a founder (either one, own ads included) opens the panel's /review page, reads the full copy and, for a video, watches it to the end, then clicks Approve. Give the exact copy that will run (primary text, headline), the page, the link, and the media: links to the files (e.g. a Higgsfield result URL) or base64. Tags feed the winners library. Returns warnings (em dashes, headline over 27 characters). The draft goes to in_review when it has its media. No direct link to the file (e.g. a file attached in a claude.ai chat, which cannot be passed through)? Submit without media and tell the person to open the panel /review page, section 'Being fixed or not sent yet', and upload the file under 'Add or remove a file': the ad then goes to review by itself. Logged.",
         inputSchema: obj({
             test_id: str("The test it belongs to (test_create first)"),
             name: str("Ad name as it will be in Meta, e.g. 'dr7-02-gynecologist-quote'"),
@@ -507,7 +507,7 @@ export const TOOLS: Tool[] = [
             headlines: { type: "array", items: { type: "string" }, description: "Up to 5 headline variants" },
             descriptions: { type: "array", items: { type: "string" }, description: "Optional description variants" },
             link_url: str("Where the ad goes, e.g. https://tryinflora.com/products/..."),
-            media: { type: "array", description: "Files: each {url} (direct link) or {base64, mime, filename}. Images jpg/png/gif/webp ≤ 30 MB, videos mp4/mov ≤ 300 MB.", items: { type: "object", additionalProperties: false, properties: { url: { type: "string" }, base64: { type: "string" }, mime: { type: "string" }, filename: { type: "string" } } } },
+            media: { type: "array", description: "Files: each {url} (a direct link that returns the file itself, e.g. a Higgsfield result or a Dropbox link ending ?dl=1; Google Drive share pages fail) or {base64, mime, filename} (small images only). Images jpg/png/gif/webp ≤ 30 MB, videos mp4/mov ≤ 300 MB.", items: { type: "object", additionalProperties: false, properties: { url: { type: "string" }, base64: { type: "string" }, mime: { type: "string" }, filename: { type: "string" } } } },
             angle: str("Winners-library angle"), message: str("Message slug"), hook_type: str("Hook type"), visual_type: str("Visual type"), narrator: str("Narrator"),
             source: str("Where it comes from: the swiped ad, the winner it carries forward, or 'original'"),
             notes: str("Anything the reviewer should know"),
@@ -536,7 +536,7 @@ export const TOOLS: Tool[] = [
             return {
                 ok: true, id: saved.id, status: saved.status, media: saved.media.length, media_errors: media.errors.length ? media.errors : undefined,
                 warnings: copyWarnings(saved), review_page: "/review",
-                note: saved.status === "in_review" ? "Waiting for a founder to read and approve it on /review." : `Not in review yet: ${ready ? "submit=false" : `${a.format === "image" ? "an image" : "a video"} ad needs its ${a.format} file`}. Add it with draft_update(media_add) and submit=true.`,
+                note: saved.status === "in_review" ? "Waiting for a founder to read and approve it on /review." : `Not in review yet: ${ready ? "submit=false; send it with draft_update(submit=true)" : `${a.format === "image" ? "an image" : "a video"} ad needs its ${a.format} file. Upload it on the panel /review page (section 'Being fixed or not sent yet', 'Add or remove a file') and it goes to review by itself, or pass a direct link with draft_update(media_add)`}.`,
             };
         },
     },

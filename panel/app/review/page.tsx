@@ -64,8 +64,9 @@ export default async function Review() {
           <p className="muted text-xs mt-1">The operator's Claude Code stages these (draft_get gives the files and exact names).</p>
           <div className="mt-3 space-y-4">{ready.map((d: any) => <DraftBlock key={d.id} d={d} test={testOf(d)} decide={false} people={people}/>)}</div>
         </details>)}
-      {fix.length > 0 && (<details className="card">
+      {fix.length > 0 && (<details open className="card">
           <summary className="font-semibold">Being fixed or not sent yet ({fix.length})</summary>
+          <p className="muted text-xs mt-1">An ad waiting only for its image or video: upload the file under "Add or remove a file" and it goes to review by itself.</p>
           <div className="mt-3 space-y-4">{fix.map((d: any) => <DraftBlock key={d.id} d={d} test={testOf(d)} decide={false} people={people}/>)}</div>
         </details>)}
       {done.length > 0 && (<details className="card">
