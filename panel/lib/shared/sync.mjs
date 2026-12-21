@@ -239,3 +239,113 @@ export async function syncMeta({ env, db, days = 14, account, dry = false, log =
     log(`meta: ${dayRows.length} days + ${hourRows.length} hours; last day ${last?.date} spend ${last?.spend?.toFixed(2)} €`);
     return { days: dayRows.length, hours: hourRows.length };
 }
+const actOf = (list, ...types) => {
+    for (const t of types) {
+        const a = (list || []).find((x) => x.action_type === t);
+        if (a)
+            return n(a.value);
+    }
+    return 0;
+};
+const nameCode = (name) => { const m = String(name || '').match(/^([a-z]+\d*[a-z]?)-/i); return m ? m[1].toLowerCase() : null; };
+function creativeText(c = {}) {
+    const s = c.object_story_spec || {}, link = s.link_data || {}, video = s.video_data || {}, feed = c.asset_feed_spec || {};
+    return {
+        primary_text: c.body || link.message || video.message || feed.bodies?.[0]?.text || null,
+        headline: c.title || link.name || video.title || feed.titles?.[0]?.text || null,
+        link_url: link.link || video.call_to_action?.value?.link || feed.link_urls?.[0]?.website_url || null,
+        page_id: s.page_id || String(c.effective_object_story_id || c.object_story_id || '').split('_')[0] || null,
+        format: c.object_type || (video.video_id ? 'VIDEO' : link.child_attachments ? 'CAROUSEL' : null),
+    };
+}
+export async function syncMetaAds({ env, db, days = 7, account, dry = false, log = () => { } }) {
+    const token = metaToken(env);
+    const ACCOUNT = account || env.META_AD_ACCOUNT_ID;
+    if (!token)
+        throw new Error('META_ADS_TOKEN not set (a token with ads_read)');
+    if (!ACCOUNT)
+        throw new Error('META_AD_ACCOUNT_ID not set');
+    const now = new Date().toISOString();
+    const range = JSON.stringify({ since: new Date(Date.now() - days * 864e5).toISOString().slice(0, 10), until: now.slice(0, 10) });
+    const url = (edge, p) => `${GRAPH}/${edge}?${new URLSearchParams({ access_token: token, limit: '500', ...p })}`;
+    const ins = await graphAll(url(`act_${ACCOUNT}/insights`, {
+        level: 'ad', time_increment: '1', time_range: range,
+        fields: 'ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,spend,impressions,reach,frequency,cpm,inline_link_clicks,inline_link_click_ctr,cost_per_inline_link_click,actions,action_values,video_thruplay_watched_actions',
+    }));
+    const exps = new Map((await db.select('experiments')).filter((e) => e.meta_ad_id).map((e) => [String(e.meta_ad_id), e.id]));
+    const metricRows = ins.map((r) => {
+        const spend = n(r.spend), impressions = n(r.impressions);
+        const purchases = actOf(r.actions, 'omni_purchase', 'offsite_conversion.fb_pixel_purchase');
+        const revenue = actOf(r.action_values, 'omni_purchase', 'offsite_conversion.fb_pixel_purchase');
+        const v3 = actOf(r.actions, 'video_view') || null;
+        const thru = actOf(r.video_thruplay_watched_actions, 'video_view') || null;
+        return {
+            ad_id: String(r.ad_id), date: r.date_start, experiment_id: exps.get(String(r.ad_id)) ?? null,
+            adset_id: r.adset_id || null, campaign_id: r.campaign_id || null,
+            spend, impressions, reach: n(r.reach), frequency: n(r.frequency), cpm: n(r.cpm),
+            link_clicks: n(r.inline_link_clicks), ctr_link: n(r.inline_link_click_ctr), cpc_link: n(r.cost_per_inline_link_click),
+            lpv: actOf(r.actions, 'omni_landing_page_view', 'landing_page_view'), atc: actOf(r.actions, 'omni_add_to_cart', 'add_to_cart'),
+            ic: actOf(r.actions, 'omni_initiated_checkout', 'initiate_checkout'), purchases, revenue,
+            roas: spend > 0 ? revenue / spend : null, video_3s: v3, thruplay: thru,
+            hook_rate: v3 != null && impressions ? v3 / impressions : null, hold_rate: thru != null && v3 ? thru / v3 : null,
+            synced_at: now,
+        };
+    });
+    const [adList, adsets, campaigns] = await Promise.all([
+        graphAll(url(`act_${ACCOUNT}/ads`, { fields: 'id,name,status,effective_status,created_time,updated_time,adset_id,campaign_id,creative{id}' })),
+        graphAll(url(`act_${ACCOUNT}/adsets`, { fields: 'id,name,status,effective_status,daily_budget,campaign_id' })),
+        graphAll(url(`act_${ACCOUNT}/campaigns`, { fields: 'id,name,status,effective_status,objective,daily_budget' })),
+    ]);
+    const AS = new Map(adsets.map((a) => [a.id, a])), CA = new Map(campaigns.map((c) => [c.id, c]));
+    const known = new Map((await db.select('ads')).map((a) => [String(a.id), a]));
+    const needText = adList.filter((a) => a.creative?.id && known.get(a.id)?.creative_id !== a.creative.id).map((a) => a.id);
+    const texts = new Map();
+    for (let i = 0; i < needText.length; i += 50) {
+        const chunk = needText.slice(i, i + 50);
+        const got = await graphAll(url(`act_${ACCOUNT}/ads`, {
+            limit: '50', filtering: JSON.stringify([{ field: 'id', operator: 'IN', value: chunk }]),
+            fields: 'id,creative{id,title,body,thumbnail_url,image_url,object_story_id,effective_object_story_id,video_id,object_type,object_story_spec,asset_feed_spec}',
+        }));
+        for (const a of got)
+            texts.set(a.id, a.creative || {});
+    }
+    const pageIds = [...new Set([...texts.values()].map((c) => creativeText(c).page_id).filter(Boolean))]
+        .filter((p) => ![...known.values()].some((a) => a.page_id === p && a.page_name));
+    const pageNames = new Map([...known.values()].filter((a) => a.page_id && a.page_name).map((a) => [a.page_id, a.page_name]));
+    for (const p of pageIds) {
+        const j = await fetch(url(p, { fields: 'name', limit: '1' })).then((r) => r.json()).catch(() => ({}));
+        if (j.name)
+            pageNames.set(p, String(j.name).trim());
+    }
+    const adRows = adList.map((a) => {
+        const s = AS.get(a.adset_id) || {}, c = CA.get(a.campaign_id) || {};
+        const row = {
+            id: String(a.id), name: a.name, code: nameCode(a.name), status: a.status, effective_status: a.effective_status,
+            created_time: a.created_time, updated_time: a.updated_time, creative_id: a.creative?.id || null,
+            adset_id: a.adset_id || null, adset_name: s.name || null, adset_status: s.effective_status || null,
+            adset_daily_budget: s.daily_budget ? n(s.daily_budget) / 100 : null,
+            campaign_id: a.campaign_id || null, campaign_name: c.name || null, campaign_status: c.effective_status || null,
+            campaign_daily_budget: c.daily_budget ? n(c.daily_budget) / 100 : null,
+            experiment_id: exps.get(String(a.id)) ?? null, synced_at: now,
+        };
+        const cr = texts.get(a.id);
+        if (cr) {
+            const t = creativeText(cr);
+            Object.assign(row, t, {
+                page_name: t.page_id ? pageNames.get(t.page_id) || null : null,
+                thumbnail_url: cr.thumbnail_url || null, image_url: cr.image_url || null, video_id: cr.video_id || null,
+                post_id: cr.effective_object_story_id || cr.object_story_id || null,
+            });
+        }
+        return row;
+    });
+    if (!dry) {
+        if (metricRows.length)
+            await db.upsert('metrics_daily', metricRows, 'ad_id,date');
+        if (adRows.length)
+            await db.upsert('ads', adRows, 'id');
+    }
+    const spend = metricRows.reduce((s, r) => s + r.spend, 0);
+    log(`ads: ${metricRows.length} ad-days (${new Set(metricRows.map((r) => r.ad_id)).size} ads, ${spend.toFixed(2)} €) over ${days} d · catalog ${adRows.length} ads, ${texts.size} new creatives`);
+    return { adDays: metricRows.length, ads: adRows.length, newCreatives: texts.size };
+}

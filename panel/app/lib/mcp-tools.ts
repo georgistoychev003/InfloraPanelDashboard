@@ -14,14 +14,15 @@ import { boxStock, pendingBoxes } from "../../lib/shared/boxes.mjs";
 import { evaluate as evaluateGates } from "../../lib/shared/gates.mjs";
 export const DATA_TABLES = [
     "orders", "inventory_snapshots", "ad_account_daily", "ad_account_hourly", "metrics_daily", "experiments",
-    "batches", "production_batches", "gate_proposals", "competitors", "swipes", "angles", "order_checks", "box_ledger",
+    "batches", "production_batches", "gate_proposals", "competitors", "swipes", "angles", "order_checks", "box_ledger", "ads",
 ] as const;
 const TABLE_GUIDE: Record<string, string> = {
     orders: "Shopify orders since 2026-10-20 (server sync every 30 min). id = Shopify gid, name '#1010xx', created_at, total/subtotal/shipping/discounts (EUR), jars, tier, payment ('cod'|'card'), financial_status, fulfillment_status, cancelled_at, utm_source/campaign/content, delivery_status (delivered|in_transit|returned|not_booked|cancelled), refused, courier_last, courier_at, paid_at. Also holds customer contact fields (email, phone, ship_*): personal data, never copy into knowledge; pass `fields` to leave them out.",
     inventory_snapshots: "Warehouse stock counts from eushipments: sku, avail_qty, taken_at.",
     ad_account_daily: "Meta ad account per day (server sync 8/13/20 Sofia): date, spend, impressions, link_clicks, lpv, atc, ic, purchases, purchase_value.",
     ad_account_hourly: "Meta ad account per hour: date, hour (account time zone), spend, impressions, link_clicks.",
-    metrics_daily: "Meta per ad per day (key ad_id+date): spend, impressions, cpm, link_clicks, ctr_link, cpc_link, lpv, atc, ic, purchases, revenue, roas, hook_rate, hold_rate, experiment_id, adset_id, campaign_id.",
+    ads: "Meta ad catalog, one row per ad (server Meta sync 8/13/20 Sofia): id, name, code (name prefix: ns2, as5, v3...), status, effective_status, adset_name, adset_daily_budget, campaign_name, page_name, format (VIDEO|SHARE), primary_text, headline, link_url, thumbnail_url (expires), post_id, creative_id, created_time. angle and notes are free columns for hand tags (rows_update); the sync never overwrites them. Use ad_performance for results.",
+    metrics_daily: "Meta per ad per day (server Meta sync, last 7 days refreshed each run; key ad_id+date): spend, impressions, cpm, link_clicks, ctr_link, cpc_link, lpv, atc, ic, purchases, revenue, roas, hook_rate, hold_rate, experiment_id, adset_id, campaign_id.",
     experiments: "One row per ad tested: id 'EXP-0001', batch_id, angle_id, hypothesis, test_variable, variables {format, hook_type, desire, avatar, length_s, offer_shown, source_brand...}, meta_ad_id, status, verdict (KILL|ITERATE|SCALE|HOLD|UNTESTED), cause, learning.",
     batches: "One row per ad batch / ad set: id, theme, adset_name, campaign_role (testing|zombie|second-chance|scale), gates {spend_cap, no_purchase_stop, kill, scale, window_days}, daily_budget, status.",
     gate_proposals: "KILL/SCALE/HOLD/MOVE_* proposals waiting for the operator (status proposed|approved|rejected|executed). Never executed automatically.",
@@ -41,7 +42,7 @@ const WRITE_TABLES = new Set<string>([...DATA_TABLES, "knowledge"]);
 const OVERWRITTEN_BY_SYNC: Record<string, string> = {
     orders: "the server's Shopify sync", inventory_snapshots: "the server's stock sync",
     ad_account_daily: "the server's Meta sync", ad_account_hourly: "the server's Meta sync",
-    metrics_daily: "tools/panel-push.mjs", experiments: "tools/panel-push.mjs", batches: "tools/panel-push.mjs",
+    metrics_daily: "the server's Meta sync", ads: "the server's Meta sync (except angle and notes)", experiments: "tools/panel-push.mjs", batches: "tools/panel-push.mjs",
     production_batches: "tools/panel-push.mjs", gate_proposals: "tools/panel-push.mjs", competitors: "tools/panel-push.mjs",
     angles: "tools/panel-push.mjs", swipes: "tools/panel-push.mjs --with-swipes",
 };
@@ -132,7 +133,7 @@ export const TOOLS: Tool[] = [
     },
     {
         name: "query",
-        description: "Read rows from any panel table. Filter with exact matches (where) or value lists (in), sort with order like 'date.desc', limit rows and choose fields. Tables: orders, ad_account_daily, ad_account_hourly, metrics_daily (per-ad per-day), experiments (one row per ad with hypothesis, variables, verdict), batches, angles, swipes, competitors, inventory_snapshots, production_batches, gate_proposals, order_checks, box_ledger, knowledge, audit_log. panel_status has a column guide per table. orders holds customer contact data: pass `fields` to leave it out, and never copy it into knowledge.",
+        description: "Read rows from any panel table. Filter with exact matches (where) or value lists (in), sort with order like 'date.desc', limit rows and choose fields. Tables: orders, ad_account_daily, ad_account_hourly, metrics_daily (per-ad per-day), experiments (one row per ad with hypothesis, variables, verdict), batches, angles, swipes, competitors, inventory_snapshots, production_batches, gate_proposals, order_checks, box_ledger, ads (Meta ad catalog), knowledge, audit_log. panel_status has a column guide per table. orders holds customer contact data: pass `fields` to leave it out, and never copy it into knowledge.",
         inputSchema: obj({
             table: tableArg(READ_TABLES),
             where: { type: "object", description: "Exact-match filters, e.g. {\"status\":\"live\"}", additionalProperties: true },
@@ -146,6 +147,96 @@ export const TOOLS: Tool[] = [
             const all = await db.select(a.table, { eq: a.where || {}, in: a.in || {}, order: a.order });
             const limit = clampLimit(a.limit);
             return { table: a.table, matched: all.length, returned: Math.min(all.length, limit), rows: pick(all.slice(0, limit), a.fields) };
+        },
+    },
+    {
+        name: "ad_performance",
+        description: "Meta results per ad, ad set or campaign over a date range, joined with the ad catalog (name, status, ad set, campaign, page, format, angle tag, text snippet, thumbnail). Numbers are Meta-reported (purchases and revenue = Meta pixel value, dates in the ad account's time zone); Shopify orders are the truth for sales (daily_numbers). Use it for 'which ads are winning', kill/scale reviews and batch post-mortems; the house kill and scale rules are knowledge entries.",
+        inputSchema: obj({
+            from: str("First day YYYY-MM-DD (default 7 days ago)"),
+            to: str("Last day YYYY-MM-DD (default today)"),
+            level: str("Group by (default ad)", { enum: ["ad", "adset", "campaign", "code", "page", "format", "angle"] }),
+            status: str("Only ads with this effective_status, e.g. ACTIVE"),
+            campaign: str("Only campaigns whose name contains this (case-insensitive), e.g. TESTING or ZOMBIE"),
+            name: str("Only ads whose name contains this"),
+            min_spend: { type: "number", description: "Hide rows under this spend in the range (default 0)" },
+            order: str("Sort (default spend)", { enum: ["spend", "purchases", "roas", "cpa", "ctr", "hook_rate", "atc"] }),
+            limit: int("Max rows (default 50, max 500)"),
+            winner_roas: { type: "number", description: "ROAS a winner needs, with at least 2 purchases (default 2.12, the definition the account read used)" },
+            with_text: { type: "boolean", description: "Include the full primary text (instead of a 160-character snippet) and the thumbnail URL" },
+        }), annotations: RO,
+        async run(a) {
+            const to = a.to || today();
+            const from = a.from || new Date(Date.parse(`${to}T12:00:00Z`) - 6 * 864e5).toISOString().slice(0, 10);
+            const [metrics, ads] = await Promise.all([safeSelect("metrics_daily"), safeSelect("ads")]);
+            const cat = new Map(ads.map((x: any) => [String(x.id), x]));
+            const level = a.level || "ad", winRoas = Number(a.winner_roas ?? 2.12);
+            const keyFor = (ad: any, m: any) => level === "ad" ? String(m.ad_id) : level === "adset" ? String(m.adset_id || ad.adset_id || "?")
+                : level === "campaign" ? String(m.campaign_id || ad.campaign_id || "?") : String(ad[level === "code" ? "code" : level === "page" ? "page_name" : level] || "(none)");
+            const groups = new Map<string, any>();
+            for (const m of metrics) {
+                if (m.date < from || m.date > to)
+                    continue;
+                const ad: any = cat.get(String(m.ad_id)) || {};
+                if (a.status && ad.effective_status !== a.status)
+                    continue;
+                if (a.campaign && !String(ad.campaign_name || "").toLowerCase().includes(String(a.campaign).toLowerCase()))
+                    continue;
+                if (a.name && !String(ad.name || "").toLowerCase().includes(String(a.name).toLowerCase()))
+                    continue;
+                const k = keyFor(ad, m);
+                const g = groups.get(k) || { key: k, ads: new Set<string>(), days: new Set<string>(), spend: 0, impressions: 0, link_clicks: 0, lpv: 0, atc: 0, ic: 0, purchases: 0, revenue: 0, v3: 0, v3imp: 0, thru: 0, first: m.date, last: m.date, sample: ad, adset_id: m.adset_id, campaign_id: m.campaign_id };
+                g.ads.add(String(m.ad_id));
+                g.days.add(m.date);
+                for (const f of ["spend", "impressions", "link_clicks", "lpv", "atc", "ic", "purchases", "revenue"])
+                    g[f] += Number(m[f]) || 0;
+                if (m.video_3s != null) {
+                    g.v3 += Number(m.video_3s) || 0;
+                    g.v3imp += Number(m.impressions) || 0;
+                    g.thru += Number(m.thruplay) || 0;
+                }
+                if (m.date < g.first)
+                    g.first = m.date;
+                if (m.date > g.last)
+                    g.last = m.date;
+                groups.set(k, g);
+            }
+            const r2 = (x: number | null) => x == null || !isFinite(x) ? null : Math.round(x * 100) / 100;
+            let rows = [...groups.values()].map((g) => {
+                const ad = g.sample || {};
+                const base: Record<string, unknown> = {
+                    key: g.key, spend: r2(g.spend), impressions: g.impressions, cpm: r2(g.impressions ? (g.spend / g.impressions) * 1000 : null),
+                    link_clicks: g.link_clicks, ctr: r2(g.impressions ? (g.link_clicks / g.impressions) * 100 : null), lpv: g.lpv,
+                    click_to_page: r2(g.link_clicks ? g.lpv / g.link_clicks : null), atc: g.atc, ic: g.ic, purchases: g.purchases, revenue: r2(g.revenue),
+                    roas: r2(g.spend ? g.revenue / g.spend : null), cpa: r2(g.purchases ? g.spend / g.purchases : null),
+                    hook_rate: r2(g.v3imp ? g.v3 / g.v3imp : null), hold_rate: r2(g.v3 ? g.thru / g.v3 : null),
+                    winner: level === "ad" ? g.purchases >= 2 && g.spend > 0 && g.revenue / g.spend >= winRoas : undefined, days_with_spend: g.days.size, first_day: g.first, last_day: g.last,
+                };
+                if (level === "ad")
+                    Object.assign(base, {
+                        name: ad.name ?? null, code: ad.code ?? null, angle: ad.angle ?? null, status: ad.effective_status ?? null,
+                        adset: ad.adset_name ?? null, campaign: ad.campaign_name ?? null, page: ad.page_name ?? null, format: ad.format ?? null,
+                        headline: ad.headline ?? null, text: ad.primary_text ? (a.with_text ? ad.primary_text : String(ad.primary_text).slice(0, 160)) : null,
+                        thumbnail_url: a.with_text ? ad.thumbnail_url ?? null : undefined, post_id: ad.post_id ?? null, creative_id: ad.creative_id ?? null, created: ad.created_time ?? null,
+                    });
+                else if (level === "adset")
+                    Object.assign(base, { name: ad.adset_name ?? null, campaign: ad.campaign_name ?? null, status: ad.adset_status ?? null, daily_budget: ad.adset_daily_budget ?? null, ads: g.ads.size });
+                else if (level === "campaign")
+                    Object.assign(base, { name: ad.campaign_name ?? null, status: ad.campaign_status ?? null, daily_budget: ad.campaign_daily_budget ?? null, ads: g.ads.size });
+                else
+                    base.ads = g.ads.size;
+                return base;
+            }).filter((r: any) => r.spend >= Number(a.min_spend || 0));
+            const ord = a.order || "spend";
+            rows.sort((x: any, y: any) => (ord === "cpa" ? (x.cpa ?? 1e9) - (y.cpa ?? 1e9) : (Number(y[ord]) || 0) - (Number(x[ord]) || 0)));
+            const all = [...groups.values()];
+            const tot = { spend: r2(all.reduce((s, g) => s + g.spend, 0)), purchases: all.reduce((s, g) => s + g.purchases, 0), revenue: r2(all.reduce((s, g) => s + g.revenue, 0)) };
+            const lastSync = ads.reduce((m: string, x: any) => (x.synced_at > m ? x.synced_at : m), "");
+            return {
+                from, to, level, totals: { ...tot, roas: tot.spend ? r2((tot.revenue as number) / (tot.spend as number)) : null }, groups: rows.length,
+                rows: rows.slice(0, clampLimit(a.limit, 50, 500)), catalog_synced_at: lastSync || null,
+                note: metrics.some((m: any) => m.date >= from) ? undefined : "No per-ad rows in this range yet: the server's Meta sync fills them (sync_now with meta_days to backfill).",
+            };
         },
     },
     {
@@ -464,16 +555,20 @@ export const TOOLS: Tool[] = [
     },
     {
         name: "sync_now",
-        description: "Pull fresh data now, the same as the ↻ Refresh button: Shopify orders + eushipments courier and stock, and Meta spend unless meta=false. Takes 10-30 s. If a run finished in the last 60 s, that run is returned instead. The server already syncs orders every 30 min (07-23 Sofia) and Meta at 8/13/20, so only call it when you need numbers fresher than last_sync.",
-        inputSchema: obj({ meta: { type: "boolean", description: "Also pull Meta (default true; Meta is rate-limited, use sparingly)" } }),
+        description: "Pull fresh data now, the same as the ↻ Refresh button: Shopify orders + eushipments courier and stock, and Meta (account spend + per-ad results + ad catalog) unless meta=false. Takes 20-60 s. If a run finished in the last 60 s, that run is returned instead. The server already syncs orders every 30 min (07-23 Sofia) and Meta at 8/13/20, so only call it when you need numbers fresher than last_sync.",
+        inputSchema: obj({
+            meta: { type: "boolean", description: "Also pull Meta (default true; Meta is rate-limited, use sparingly)" },
+            meta_days: int("How many days back the Meta pulls reach (default 7, max 90). Only for a one-off backfill."),
+        }),
         annotations: { destructiveHint: false },
         async run(a, who) {
             const last = readSyncStatus();
             if (last?.ok && Date.now() - Date.parse(last.at) < 60000)
                 return { ...last, cached: true };
-            const status = await runSync("manual", { meta: a.meta !== false });
-            await audit(who, "sync_now", "sync", { ok: status.ok, meta: a.meta !== false });
-            return status;
+            const metaDays = Math.min(Math.max(Number(a.meta_days) || 7, 1), 90);
+            const status = await runSync("manual", { meta: a.meta !== false, metaDays });
+            await audit(who, "sync_now", "sync", { ok: status.ok, meta: a.meta !== false, meta_days: metaDays });
+            return { ...status, steps: status.steps.map((st) => ({ ...st, msg: st.msg.length > 400 ? `${st.msg.slice(0, 400)}…` : st.msg })) };
         },
     },
     {

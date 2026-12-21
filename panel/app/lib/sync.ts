@@ -3,7 +3,7 @@ import path from "node:path";
 import { existsSync, readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
 import { db, DATA_DIR } from "./data";
 import * as shared from "../../lib/shared/sync.mjs";
-const { syncStock, syncMeta, metaToken } = shared as unknown as {
+const { syncStock, syncMeta, syncMetaAds, metaToken } = shared as unknown as {
     syncStock: (o: Record<string, unknown>) => Promise<{
         orders: number;
         live: number;
@@ -13,6 +13,11 @@ const { syncStock, syncMeta, metaToken } = shared as unknown as {
     syncMeta: (o: Record<string, unknown>) => Promise<{
         days: number;
         hours: number;
+    }>;
+    syncMetaAds: (o: Record<string, unknown>) => Promise<{
+        adDays: number;
+        ads: number;
+        newCreatives: number;
     }>;
     metaToken: (env: NodeJS.ProcessEnv) => string | null;
 };
@@ -55,8 +60,9 @@ async function step(name: string, fn: (log: (s: string) => void) => Promise<unkn
     }
 }
 let running: Promise<SyncStatus> | null = null;
-export function runSync(trigger: SyncStatus["trigger"], { meta = true }: {
+export function runSync(trigger: SyncStatus["trigger"], { meta = true, metaDays = 7 }: {
     meta?: boolean;
+    metaDays?: number;
 } = {}): Promise<SyncStatus> {
     if (running)
         return running;
@@ -68,8 +74,10 @@ export function runSync(trigger: SyncStatus["trigger"], { meta = true }: {
             : { name: "Shopify + EUShipment", ok: false, skipped: true, msg: "Shopify keys not set on the server", ms: 0 });
         if (meta)
             steps.push(cfg.meta
-                ? await step("Meta", (log) => syncMeta({ env: process.env, db, days: 7, log }))
+                ? await step("Meta", (log) => syncMeta({ env: process.env, db, days: metaDays, log }))
                 : { name: "Meta", ok: true, skipped: true, msg: "needs META_ADS_TOKEN (ads_read); sent from the laptop for now", ms: 0 });
+        if (meta && cfg.meta)
+            steps.push(await step("Meta ads", (log) => syncMetaAds({ env: process.env, db, days: metaDays, log })));
         const status: SyncStatus = { at: new Date().toISOString(), trigger, ok: steps.every((s) => s.ok), steps };
         mkdirSync(DATA_DIR, { recursive: true });
         const tmp = `${STATUS()}.${process.pid}.tmp`;
