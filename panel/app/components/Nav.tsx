@@ -12,6 +12,8 @@ const ITEMS: {
     { href: "/inventory", label: "Inventory" },
     { href: "/economics", label: "Economics", exec: true },
     { href: "/winners", label: "Winners", exec: true },
+    { href: "/tests", label: "Tests", exec: true },
+    { href: "/review", label: "Review", exec: true },
     { href: "/map", label: "Ad map", exec: true },
 ];
 function ThemeSwitch() {
@@ -79,9 +81,10 @@ function RefreshButton({ sync }: {
       <span className="refresh-text">{label}</span>
     </button>);
 }
-export function Nav({ exec, sync }: {
+export function Nav({ exec, sync, review = 0 }: {
     exec: boolean;
     sync: Sync;
+    review?: number;
 }) {
     const path = usePathname() || "/";
     const active = (href: string) => (href === "/" ? path === "/" : path === href || path.startsWith(href + "/"));
@@ -95,6 +98,7 @@ export function Nav({ exec, sync }: {
         <div className="navlinks">
           {ITEMS.filter((i) => exec || !i.exec).map((i) => (<Link key={i.href} href={i.href} className={`navlink ${active(i.href) ? "on" : ""}`} aria-current={active(i.href) ? "page" : undefined}>
               {i.label}
+              {i.href === "/review" && review > 0 && <span className="nav-badge" aria-label={`${review} waiting`}>{review}</span>}
             </Link>))}
         </div>
         <RefreshButton sync={sync}/>

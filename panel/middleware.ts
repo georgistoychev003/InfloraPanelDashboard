@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { SESSION_COOKIE, verifySessionToken } from "./app/lib/session";
 const PUBLIC_PATHS = new Set(["/login", "/api/login", "/api/health"]);
-const KEY_GATED = new Set(["/api/ingest", "/api/mcp"]);
+const KEY_GATED = new Set(["/api/ingest", "/api/mcp", "/api/approvals/check"]);
 const SESSION_OR_KEY = new Set(["/api/refresh"]);
-const EXEC_PREFIXES = ["/economics", "/split", "/tests", "/brain", "/map", "/winners", "/api/exec"];
+const EXEC_PREFIXES = ["/economics", "/split", "/tests", "/brain", "/map", "/winners", "/review", "/api/exec"];
 const underExec = (p: string) => EXEC_PREFIXES.some((x) => p === x || p.startsWith(x + "/"));
 export async function middleware(req: NextRequest) {
     const { pathname } = req.nextUrl;
@@ -33,5 +33,5 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(url);
 }
 export const config = {
-    matcher: ["/((?!_next/static|_next/image|_next/data|favicon.ico|.*\\.(?:png|jpg|jpeg|svg|ico|webp)$).*)"],
+    matcher: ["/((?!_next/static|_next/image|_next/data|favicon.ico|api/draft-media|.*\\.(?:png|jpg|jpeg|svg|ico|webp)$).*)"],
 };

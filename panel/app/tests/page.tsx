@@ -1,29 +1,91 @@
-import { Page, Card, Empty } from "../components/ui";
+import Link from "next/link";
+import { Page, Card, Empty, Grid, Stat } from "../components/ui";
 import { safeSelect, eur, num } from "../lib/data";
+import { APPROVALS_SINCE, displayName } from "../lib/drafts";
 import { experimentTotals } from "../../lib/shared/brain.mjs";
+import { board, unreviewedAds } from "../../lib/shared/approvals.mjs";
 export const dynamic = "force-dynamic";
+const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("en-GB", { timeZone: "Europe/Sofia", day: "numeric", month: "short" }) : "–");
+const STAGE: Record<string, string> = { draft: "draft", in_review: "in review", changes_requested: "changes asked", rejected: "rejected", approved: "approved", staged: "staged", live: "live", off: "off", withdrawn: "withdrawn" };
+function TestCard({ t }: {
+    t: any;
+}) {
+    const r = t.results;
+    const drafts = t.drafts.filter((d: any) => d.stage !== "withdrawn");
+    return (<Card title={t.id ? `${t.id} · ${t.title}` : t.title} right={t.id ? <span className="pill">{t.status}{t.verdict ? ` · ${t.verdict}` : ""}</span> : undefined}>
+      <div id={t.id || "none"} style={{ scrollMarginTop: 80 }}/>
+      {t.id && (<dl className="kv mb-3">
+          <dt>Hypothesis</dt><dd>{t.hypothesis}</dd>
+          {t.angle && <><dt>Angle</dt><dd>{t.angle}{t.variable ? ` · changes: ${t.variable}` : ""}</dd></>}
+          {t.why && <><dt>Why</dt><dd className="muted">{t.why}</dd></>}
+          <dt>Kill</dt><dd>{t.kill_rule}</dd>
+          <dt>Scale</dt><dd>{t.scale_rule}</dd>
+          {(t.budget_per_day || t.adset_plan) && <><dt>Plan</dt><dd>{t.budget_per_day ? `${eur(t.budget_per_day, 0)}/day` : ""}{t.adset_plan ? ` · ${t.adset_plan}` : ""}</dd></>}
+          <dt>Opened</dt><dd>{displayName(t.created_by || "")} · {when(t.created_at)}</dd>
+          {r && <><dt>So far</dt><dd>{eur(r.spend, 0)} spent · {r.purchases} sales · ROAS {num(r.roas)} · {r.cpa ? `${eur(r.cpa)} a sale` : "no sale yet"}</dd></>}
+          {t.learning && <><dt>Learning</dt><dd><b>{t.learning}</b></dd></>}
+        </dl>)}
+      {drafts.length ? (<div style={{ overflowX: "auto" }}>
+          <table>
+            <thead><tr><th>Ad</th><th>Where</th><th>Made by</th><th>Approved by</th><th>In Meta</th><th className="num">Spend</th><th className="num">Sales</th><th className="num">ROAS</th><th className="num">€/sale</th><th>Read</th></tr></thead>
+            <tbody>{drafts.map((d: any) => (<tr key={d.id}>
+                <td><Link href={`/review#${d.id}`}>{d.id}</Link> {d.name}<div className="muted text-xs">{d.format} · {d.page_name}</div></td>
+                <td><span className={`pill stage-${d.stage}`}>{STAGE[d.stage] || d.stage}</span></td>
+                <td>{displayName(d.created_by || "")}</td>
+                <td>{d.review?.decision === "approve" ? `${displayName(d.review.by)} · ${when(d.review.at)}` : d.review ? <span className="muted">{d.review.decision === "changes" ? "changes asked" : "rejected"} by {displayName(d.review.by)}</span> : "–"}</td>
+                <td>{d.ads.length ? `${d.ads.length} ad${d.ads.length > 1 ? "s" : ""}, ${d.ads.filter((a: any) => a.effective_status === "ACTIVE").length} on` : "–"}</td>
+                <td className="num">{d.results ? eur(d.results.spend, 0) : "–"}</td>
+                <td className="num">{d.results ? d.results.purchases : "–"}</td>
+                <td className="num">{d.results ? num(d.results.roas) : "–"}</td>
+                <td className="num">{d.results?.cpa ? eur(d.results.cpa) : "–"}</td>
+                <td className={d.hint?.tone || ""}>{d.verdict ? <b>{d.verdict}</b> : d.hint?.text || ""}</td>
+              </tr>))}</tbody>
+          </table>
+        </div>) : <Empty>No ads in this test yet.</Empty>}
+    </Card>);
+}
 export default async function Tests() {
-    const [batches, exps, metrics, proposals] = await Promise.all([
-        safeSelect("batches"), safeSelect("experiments"), safeSelect("metrics_daily"), safeSelect("gate_proposals", { order: "created_at.desc", limit: 100 }),
+    const [tests, drafts, ads, metrics, batches, exps, proposals] = await Promise.all([
+        safeSelect("tests"), safeSelect("ad_drafts"), safeSelect("ads"), safeSelect("metrics_daily"),
+        safeSelect("batches"), safeSelect("experiments"), safeSelect("gate_proposals", { order: "created_at.desc", limit: 100 }),
     ]);
+    const list: any[] = (board as any)({ tests: [...tests].sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at))), drafts, ads, metrics });
+    const open = list.filter((t) => t.status !== "decided"), decided = list.filter((t) => t.status === "decided");
+    const all = list.flatMap((t) => t.drafts);
+    const unreviewed: any[] = (unreviewedAds as any)({ drafts, ads, since: APPROVALS_SINCE });
+    const waiting = all.filter((d) => d.stage === "in_review").length, toStage = all.filter((d) => d.stage === "approved").length, live = all.filter((d) => d.stage === "live").length;
     const totals = experimentTotals(exps, metrics);
-    const open = proposals.filter((p) => p.status === "proposed");
-    return (<Page title="Tests" sub="ABO testing (one ad set per concept) · ZOMBIE CBO graveyard with cost cap · SECOND-CHANCE CBO for no-spend ads. Gates are pre-committed per batch; proposals are approved by the operator, never auto-executed.">
-      <Card title={`Gate proposals awaiting approval (${open.length})`}>
-        {open.length ? <table><thead><tr><th>When</th><th>Action</th><th>Target</th><th>Reason</th><th>Approve in terminal</th></tr></thead>
-          <tbody>{open.map((p) => <tr key={p.id}><td>{new Date(p.created_at).toLocaleString("bg-BG")}</td><td><span className="pill">{p.action}</span></td><td>{p.level} {p.meta_id} {p.experiment_id ? `(${p.experiment_id})` : ""}</td><td>{p.reason}</td><td><code>node tools/gates.mjs approve {p.id}</code></td></tr>)}</tbody></table>
-            : <Empty>Nothing to decide.</Empty>}
-      </Card>
-      {!batches.length && <Card><Empty>No batches yet. <code>node tools/experiments.mjs batch --id=... --theme=...</code></Empty></Card>}
-      {batches.map((b) => {
-            const list = totals.filter((t: any) => t.batch_id === b.id);
-            const g = b.gates || {};
-            return (<Card key={b.id} title={`${b.id} · ${b.adset_name || ""}`} right={<span className="pill">{b.campaign_role} · {b.status}</span>}>
-            <p className="muted text-xs mb-2">Kill: {eur(g.kill?.spend_no_purchase)} spend with 0 purchases, or ROAS &lt; {num(g.kill?.roas_below)} after {g.kill?.roas_min_purchases} purchases · Scale: ROAS ≥ {num(g.scale?.roas_at_least)} with ≥ {g.scale?.min_purchases} purchases · window {g.window_days} d · budget {eur(b.daily_budget, 0)}/day</p>
-            {list.length ? <table><thead><tr><th>Exp</th><th>Hypothesis</th><th>Status</th><th className="num">Spend</th><th className="num">Impr.</th><th className="num">Purch.</th><th className="num">ROAS</th><th className="num">CPA</th><th>Verdict</th></tr></thead>
-              <tbody>{list.map((t: any) => <tr key={t.id}><td>{t.id}</td><td style={{ maxWidth: 380 }}>{String(t.hypothesis).slice(0, 140)}</td><td><span className="pill">{t.status}</span></td><td className="num">{eur(t.spend, 0)}</td><td className="num">{t.impressions}</td><td className="num">{t.purchases}</td><td className="num">{num(t.roas)}</td><td className="num">{eur(t.cpa)}</td><td>{t.verdict || "–"}</td></tr>)}</tbody></table>
-                    : <Empty>No experiments in this batch.</Empty>}
-          </Card>);
-        })}
+    const pending = proposals.filter((p) => p.status === "proposed");
+    return (<Page title="Tests" sub="Each test: what we believe, how we judge it, and every ad in it from draft to verdict. New ads are made with test_create and draft_submit from either Claude, approved on Review, and staged only by the operator's Claude Code.">
+      <Grid>
+        <Stat label="Waiting for review" value={<Link href="/review">{waiting}</Link>} tone={waiting ? "warn" : undefined}/>
+        <Stat label="Approved, not staged" value={toStage}/>
+        <Stat label="Live ads from tests" value={live} tone={live ? "good" : undefined}/>
+        <Stat label="Live without approval" value={unreviewed.length} tone={unreviewed.length ? "bad" : "good"} hint={`new posts since ${when(APPROVALS_SINCE)}`}/>
+      </Grid>
+
+      {unreviewed.length > 0 && (<Card title="Ads that went live without an approved draft">
+          <p className="muted text-xs mb-2">New posts in Meta that match no approved draft. Check them, then submit them as drafts so they get read and tracked.</p>
+          <table><thead><tr><th>Ad</th><th>Ad set</th><th>Page</th><th>Status</th><th>Made</th></tr></thead>
+            <tbody>{unreviewed.map((a) => <tr key={a.id}><td>{a.name}</td><td>{a.adset_name}</td><td>{a.page_name}</td><td>{a.effective_status}</td><td>{when(a.created_time)}</td></tr>)}</tbody></table>
+        </Card>)}
+
+      {!open.length && <Card><Empty>No open tests. Ask either Claude to open one (test_create) with a hypothesis and the ads for it.</Empty></Card>}
+      {open.map((t) => <TestCard key={t.id || "none"} t={t}/>)}
+
+      {decided.length > 0 && (<details className="card">
+          <summary className="font-semibold">Decided tests ({decided.length})</summary>
+          <div className="mt-3 space-y-4">{decided.map((t) => <TestCard key={t.id} t={t}/>)}</div>
+        </details>)}
+
+      {(batches.length > 0 || pending.length > 0) && (<details className="card">
+          <summary className="font-semibold">Old tracker: batches, experiments and gate proposals</summary>
+          {pending.length > 0 && <table className="mt-3"><thead><tr><th>When</th><th>Action</th><th>Target</th><th>Reason</th><th>Approve in terminal</th></tr></thead>
+            <tbody>{pending.map((p) => <tr key={p.id}><td>{new Date(p.created_at).toLocaleString("bg-BG")}</td><td><span className="pill">{p.action}</span></td><td>{p.level} {p.meta_id}</td><td>{p.reason}</td><td><code>node tools/gates.mjs approve {p.id}</code></td></tr>)}</tbody></table>}
+          {batches.map((b) => {
+                const rows = totals.filter((x: any) => x.batch_id === b.id);
+                return <div key={b.id} className="mt-3"><b>{b.id}</b> · {b.adset_name} <span className="muted">({rows.length} experiments)</span></div>;
+            })}
+        </details>)}
     </Page>);
 }

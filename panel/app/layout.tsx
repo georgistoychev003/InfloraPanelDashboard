@@ -6,6 +6,7 @@ import { Nav } from "./components/Nav";
 import { NavProgress } from "./components/NavProgress";
 import { sessionClaims } from "./lib/auth";
 import { readSyncStatus } from "./lib/sync";
+import { safeSelect } from "./lib/data";
 const ui = Montserrat({ subsets: ["latin", "cyrillic"], weight: ["400", "500", "600", "700"], variable: "--font-ui", display: "swap" });
 const serif = Lora({ subsets: ["latin", "cyrillic"], weight: ["500", "600", "700"], variable: "--font-serif", display: "swap" });
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#fdf6f7" };
@@ -16,12 +17,13 @@ export default async function RootLayout({ children }: {
 }) {
     const claims = await sessionClaims();
     const st = claims ? readSyncStatus() : null;
+    const review = claims?.role === "exec" ? (await safeSelect("ad_drafts")).filter((d) => d.status === "in_review").length : 0;
     return (<html lang="bg" data-theme="light" className={`${ui.variable} ${serif.variable}`} suppressHydrationWarning>
       <head><script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }}/></head>
       
       <body suppressHydrationWarning>
         {claims && <Suspense fallback={null}><NavProgress /></Suspense>}
-        {claims && <Nav exec={claims.role === "exec"} sync={st ? { at: st.at, ok: st.ok } : null}/>}
+        {claims && <Nav exec={claims.role === "exec"} sync={st ? { at: st.at, ok: st.ok } : null} review={review}/>}
         {children}
       </body>
     </html>);

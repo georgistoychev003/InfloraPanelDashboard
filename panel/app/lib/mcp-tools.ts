@@ -14,6 +14,8 @@ import { boxStock, pendingBoxes } from "../../lib/shared/boxes.mjs";
 import { evaluate as evaluateGates } from "../../lib/shared/gates.mjs";
 import { TAXONOMY, FREE_FIELDS, DIMENSIONS, cleanTags, autoTags } from "../../lib/shared/creative-tags.mjs";
 import { library, creativeResults, split as splitBy } from "../../lib/shared/winners.mjs";
+import { board, unreviewedAds, isCleared, nextId, copyWarnings, HOUSE_RULES, TEST_STATUSES, VERDICTS, DRAFT_STATUSES } from "../../lib/shared/approvals.mjs";
+import { APPROVALS_SINCE, createDraft, fetchMedia, getDraft, mediaPath, pages, resolvePage, saveMedia, textList, withNames, writeDraft } from "./drafts";
 export const DATA_TABLES = [
     "orders", "inventory_snapshots", "ad_account_daily", "ad_account_hourly", "metrics_daily", "experiments",
     "batches", "production_batches", "gate_proposals", "competitors", "swipes", "angles", "order_checks", "box_ledger", "ads",
@@ -36,10 +38,34 @@ const TABLE_GUIDE: Record<string, string> = {
     box_ledger: "Shipping boxes (eushipments does not track them): kind count (resets the total) | receipt (adds), small, large, supplier. Write with boxes_record.",
     knowledge: "Shared notes both Claudes write (learnings, decisions, SOPs, competitor moves, post-mortems, research). Read with knowledge_search.",
     audit_log: "Every write through the MCP and the panel: actor, action, target, detail.",
+    tests: "The test board: id 'T-001', title, hypothesis, angle, variable, why, kill_rule, scale_rule, rules {kill_spend, kill_cpa, win_purchases, win_roas}, budget_per_day, adset_plan, status (planned|live|decided), verdict, learning, created_by. Write with test_create / test_update; read with tests_list.",
+    ad_drafts: "Ads before and after approval: id 'D-0001', test_id, name, created_by, page_id/page_name, format, primary_texts[], headlines[], descriptions[], link_url, media[] {kind, file, sha256, bytes}, tags, source, notes, status (draft|in_review|changes_requested|rejected|approved|staged|withdrawn), review {by, at, decision, note, content_hash}, reviews[] (history), staged {by, at, creative_ids, ad_ids}, verdict, learning. Write with draft_submit / draft_update; approval happens only on the panel /review page.",
 };
+const mediaReady = (format: string, media: any[]) => media.some((m) => m.kind === (format === "video" ? "video" : "image"));
+async function addMedia(draftId: string, items: any[]) {
+    const saved: any[] = [], errors: string[] = [];
+    for (const it of items.slice(0, 10)) {
+        try {
+            if (it.url) {
+                const f = await fetchMedia(it.url);
+                saved.push(saveMedia(draftId, f.buf, f.mime, it.filename || f.name));
+            }
+            else if (it.base64) {
+                need(it.mime, "base64 media needs mime");
+                saved.push(saveMedia(draftId, Buffer.from(String(it.base64).replace(/^data:[^,]+,/, ""), "base64"), it.mime, it.filename));
+            }
+            else
+                errors.push("each media item needs url or base64");
+        }
+        catch (e) {
+            errors.push(`${it.filename || it.url || "file"}: ${(e as Error).message}`);
+        }
+    }
+    return { saved, errors };
+}
 const SAFE_ORDER = ["id", "name", "created_at", "total", "jars", "tier", "payment", "financial_status", "fulfillment_status", "delivery_status", "refused", "courier_last", "courier_at", "paid_at", "ship_city"];
 const safeOrder = (o: any) => o && Object.fromEntries(SAFE_ORDER.map((f) => [f, o[f] ?? null]));
-const READ_TABLES = new Set<string>([...DATA_TABLES, "knowledge", "audit_log"]);
+const READ_TABLES = new Set<string>([...DATA_TABLES, "knowledge", "audit_log", "tests", "ad_drafts"]);
 const WRITE_TABLES = new Set<string>([...DATA_TABLES, "knowledge"]);
 const OVERWRITTEN_BY_SYNC: Record<string, string> = {
     orders: "the server's Shopify sync", inventory_snapshots: "the server's stock sync",
@@ -112,6 +138,7 @@ export const TOOLS: Tool[] = [
                 brand: "Inflora (BG, EUR)", store: usesSupabase ? "supabase" : "files", tables, table_guide: TABLE_GUIDE,
                 empty_tables: empty.length ? `${empty.join(", ")}: no rows on the server yet, so tools built on them return nothing` : null,
                 knowledge_by_kind: kinds,
+                approvals: { in_review: (await safeSelect("ad_drafts")).filter((d: any) => d.status === "in_review").length, approved_waiting_staging: (await safeSelect("ad_drafts")).filter((d: any) => isCleared(d) && d.status === "approved").length, unreviewed_live_ads: (unreviewedAds as any)({ drafts: await safeSelect("ad_drafts"), ads: await safeSelect("ads"), since: APPROVALS_SINCE }).length, how: "New ads: test_create → draft_submit → a founder approves on /review → only the operator's Claude Code stages. See tests_list." },
                 rules_hint: "The house rules (test structure, kill rules, break-even, positioning, wording, image safety) are knowledge entries: knowledge_search with kind 'sop' or 'decision'.",
                 last_sync: readSyncStatus(), at: new Date().toISOString(),
             };
@@ -380,6 +407,294 @@ export const TOOLS: Tool[] = [
             await audit(who, "ads_tag", "ads", { creatives: a.items.length, ads_updated: written });
             const failed = results.filter((r) => r.error);
             return { ok: !failed.length, creatives: a.items.length - failed.length, ads_updated: written, errors: failed.length ? failed : undefined };
+        },
+    },
+    {
+        name: "tests_list",
+        description: "The test board: every test (hypothesis, angle, kill/scale rule, verdict) with its ads and where each one is: draft → in_review → approved → staged → live/off, or changes_requested / rejected. For each ad: who made it, who approved it and when, the review notes, the Meta ads it became (zombie copies included) and its results (spend, sales, ROAS, cost per sale) with a hint against the kill/scale rule. Also lists `unreviewed_ads`: ads with a new post made since the approval flow went live that match no approved draft (should be empty).",
+        inputSchema: obj({
+            status: str("Only tests with this status", { enum: [...TEST_STATUSES] }),
+            test_id: str("Only this test"),
+            with_text: { type: "boolean", description: "Include each ad's full primary text (default: first 200 characters)" },
+        }), annotations: RO,
+        async run(a) {
+            const [tests, drafts, ads, metrics] = await Promise.all([safeSelect("tests"), safeSelect("ad_drafts"), safeSelect("ads"), safeSelect("metrics_daily")]);
+            let list: any[] = (board as any)({ tests, drafts, ads, metrics });
+            if (a.status)
+                list = list.filter((t) => t.status === a.status);
+            if (a.test_id)
+                list = list.filter((t) => t.id === a.test_id);
+            const cut = (s: unknown) => (a.with_text ? s : s ? String(s).slice(0, 200) : s);
+            return {
+                tests: list.map((t) => ({ ...t, drafts: t.drafts.map((d: any) => ({ id: d.id, name: d.name, stage: d.stage, created_by: d.created_by, created_at: d.created_at, page_name: d.page_name, format: d.format, primary_text: cut(d.primary_texts?.[0]), headline: d.headlines?.[0] || null, tags: d.tags || null, review: d.review || null, reviews: (d.reviews || []).length, ads: d.ads, results: d.results, hint: d.hint, verdict: d.verdict || null, learning: d.learning || null })) })),
+                unreviewed_ads: (unreviewedAds as any)({ drafts, ads, since: APPROVALS_SINCE }),
+                approvals_since: APPROVALS_SINCE,
+            };
+        },
+    },
+    {
+        name: "test_create",
+        description: "Open a test before its ads are made: what we believe, what we change, how we read it. One test = one idea (usually one ad set). Its ads are then submitted with draft_submit(test_id). Kill/scale numbers default to the house rule (ad off at €12 spent with no sale, or cost per sale above €18; winner = 2+ sales at ROAS 2.12+). Logged.",
+        inputSchema: obj({
+            title: str("Short name, e.g. 'Doctor stories in carousel form'"),
+            hypothesis: str("What we believe and expect, as a falsifiable sentence"),
+            angle: str("Angle slug from the winners library (doctor-stories, customer-voice, not-your-age, lube-makes-it-worse, ...) or a new one"),
+            variable: str("What this test changes (format, hook, visual type, offer...)"),
+            why: str("Why it deserves budget: the evidence (winners split, a competitor running it 30+ days, comments...)"),
+            kill_rule: str("Kill rule in words (default: the house rule)"),
+            scale_rule: str("Scale rule in words (default: the house rule)"),
+            rules: { type: "object", additionalProperties: false, properties: { kill_spend: { type: "number" }, kill_cpa: { type: "number" }, win_purchases: { type: "number" }, win_roas: { type: "number" } }, description: "Numbers the board checks (default house rule)" },
+            budget_per_day: { type: "number", description: "Planned € per day" },
+            adset_plan: str("Where the ads go (ad set / campaign plan)"),
+            product: str("probiotic (default) or iron", { enum: ["probiotic", "iron"] }),
+        }, ["title", "hypothesis"]),
+        annotations: { destructiveHint: false },
+        async run(a, who) {
+            const tests = await safeSelect("tests");
+            const row = {
+                id: (nextId as any)(tests, "T", 3), title: String(a.title).slice(0, 120), hypothesis: String(a.hypothesis).slice(0, 1500),
+                angle: a.angle || null, variable: a.variable || null, why: a.why ? String(a.why).slice(0, 1500) : null,
+                kill_rule: a.kill_rule || `House rule: off at €${HOUSE_RULES.kill_spend} spent with no sale, or cost per sale above €${HOUSE_RULES.kill_cpa}.`,
+                scale_rule: a.scale_rule || `House rule: winner at ${HOUSE_RULES.win_purchases}+ sales and ROAS ${HOUSE_RULES.win_roas}+.`,
+                rules: a.rules || null, budget_per_day: a.budget_per_day ?? null, adset_plan: a.adset_plan || null, product: a.product || "probiotic",
+                status: "planned", verdict: null, learning: null, created_by: who, created_at: new Date().toISOString(),
+            };
+            await db.insert("tests", row);
+            await audit(who, "test_create", "tests", { id: row.id, title: row.title });
+            return { ok: true, test: row, next: "Submit each ad with draft_submit (test_id = this id)." };
+        },
+    },
+    {
+        name: "test_update",
+        description: "Change a test: its plan, status (planned → live → decided), verdict (winner | loser | mixed | untested) and learning. A verdict needs a learning; also write the learning to knowledge with knowledge_add. Logged.",
+        inputSchema: obj({
+            id: str("Test id, e.g. T-001"),
+            title: str("New title"), hypothesis: str("New hypothesis"), angle: str("Angle"), variable: str("Variable"), why: str("Why"),
+            kill_rule: str("Kill rule"), scale_rule: str("Scale rule"), budget_per_day: { type: "number" }, adset_plan: str("Ad set plan"),
+            status: str("planned | live | decided", { enum: [...TEST_STATUSES] }),
+            verdict: str("winner | loser | mixed | untested", { enum: [...VERDICTS] }),
+            learning: str("What we learned (one or two sentences)"),
+        }, ["id"]),
+        annotations: { destructiveHint: false },
+        async run(a, who) {
+            const [t] = (await safeSelect("tests")).filter((x: any) => x.id === a.id);
+            need(t, `no test ${a.id}`);
+            const keys = ["title", "hypothesis", "angle", "variable", "why", "kill_rule", "scale_rule", "budget_per_day", "adset_plan", "status", "verdict", "learning"];
+            const patch: Record<string, unknown> = Object.fromEntries(keys.filter((k) => a[k] !== undefined).map((k) => [k, a[k]]));
+            need(Object.keys(patch).length, "nothing to change");
+            if (patch.verdict) {
+                need(patch.learning || t.learning, "a verdict needs a learning");
+                patch.status = "decided";
+                patch.decided_by = who;
+                patch.decided_at = new Date().toISOString();
+            }
+            const out = await db.update("tests", { id: a.id }, patch);
+            await audit(who, "test_update", "tests", { id: a.id, fields: Object.keys(patch) });
+            return { ok: true, test: out[0], note: patch.verdict ? "Write the learning to knowledge too (knowledge_add kind 'learning', source = this test id)." : undefined };
+        },
+    },
+    {
+        name: "draft_submit",
+        description: "Submit a new ad for approval. It is not staged until a founder (either one, own ads included) opens the panel's /review page, reads the full copy and, for a video, watches it to the end, then clicks Approve. Give the exact copy that will run (primary text, headline), the page, the link, and the media: links to the files (e.g. a Higgsfield result URL) or base64. Tags feed the winners library. Returns warnings (em dashes, headline over 27 characters). The draft goes to in_review when it has its media; otherwise it stays a draft until draft_update(submit=true). Logged.",
+        inputSchema: obj({
+            test_id: str("The test it belongs to (test_create first)"),
+            name: str("Ad name as it will be in Meta, e.g. 'dr7-02-gynecologist-quote'"),
+            page: str("Page to post as: its name or id (from our ads: Inflora, Между нас жените, or the persona page)"),
+            format: str("image or video", { enum: ["image", "video"] }),
+            primary_text: str("The full primary text exactly as it will run"),
+            primary_texts: { type: "array", items: { type: "string" }, description: "Up to 5 primary text variants instead of primary_text (the first is the main one)" },
+            headline: str("Headline (≤ 27 characters shows in full)"),
+            headlines: { type: "array", items: { type: "string" }, description: "Up to 5 headline variants" },
+            descriptions: { type: "array", items: { type: "string" }, description: "Optional description variants" },
+            link_url: str("Where the ad goes, e.g. https://tryinflora.com/products/..."),
+            media: { type: "array", description: "Files: each {url} (direct link) or {base64, mime, filename}. Images jpg/png/gif/webp ≤ 30 MB, videos mp4/mov ≤ 300 MB.", items: { type: "object", additionalProperties: false, properties: { url: { type: "string" }, base64: { type: "string" }, mime: { type: "string" }, filename: { type: "string" } } } },
+            angle: str("Winners-library angle"), message: str("Message slug"), hook_type: str("Hook type"), visual_type: str("Visual type"), narrator: str("Narrator"),
+            source: str("Where it comes from: the swiped ad, the winner it carries forward, or 'original'"),
+            notes: str("Anything the reviewer should know"),
+            submit: { type: "boolean", description: "Send to review now (default true)" },
+        }, ["test_id", "name", "page", "format", "link_url"]),
+        annotations: { destructiveHint: false },
+        async run(a, who) {
+            const [test] = (await safeSelect("tests")).filter((x: any) => x.id === a.test_id);
+            need(test, `no test ${a.test_id}; open one with test_create`);
+            const page = await resolvePage(a.page);
+            need(page, `unknown page '${a.page}'; pages: ${(await pages()).map((p) => p.name).join(", ")}`);
+            const primary = textList(a.primary_text, a.primary_texts);
+            need(primary.length, "primary_text is required");
+            const { patch: tags, errors } = cleanTags({ angle: a.angle, message: a.message, hook_type: a.hook_type, visual_type: a.visual_type, narrator: a.narrator });
+            need(!errors.length, `tags: ${errors.join("; ")}`);
+            const d = await createDraft({
+                test_id: test.id, name: String(a.name).slice(0, 120), page_id: page.id, page_name: page.name, format: a.format,
+                primary_texts: primary, headlines: textList(a.headline, a.headlines), descriptions: textList(null, a.descriptions),
+                link_url: String(a.link_url).trim(), tags: Object.keys(tags).length ? tags : null, source: a.source || null, notes: a.notes ? String(a.notes).slice(0, 1500) : null,
+                status: "draft", review: null,
+            }, who);
+            const media = await addMedia(d.id, a.media || []);
+            const ready = mediaReady(a.format, media.saved);
+            const saved = await writeDraft(d, { media: media.saved, status: a.submit !== false && ready ? "in_review" : "draft", submitted_at: a.submit !== false && ready ? new Date().toISOString() : null }, who, "submitted");
+            await audit(who, "draft_submit", "ad_drafts", { id: d.id, test: test.id, status: saved.status, media: media.saved.length });
+            return {
+                ok: true, id: saved.id, status: saved.status, media: saved.media.length, media_errors: media.errors.length ? media.errors : undefined,
+                warnings: copyWarnings(saved), review_page: "/review",
+                note: saved.status === "in_review" ? "Waiting for a founder to read and approve it on /review." : `Not in review yet: ${ready ? "submit=false" : `${a.format === "image" ? "an image" : "a video"} ad needs its ${a.format} file`}. Add it with draft_update(media_add) and submit=true.`,
+            };
+        },
+    },
+    {
+        name: "draft_update",
+        description: "Change a draft: copy, headline, link, page, tags, notes, media (media_add / media_remove), or send it to review (submit=true), or withdraw it. Any change to what the ad shows sends an approved or reviewed draft back to review, so the approval always covers the exact ad. A staged draft's content is locked (make a new draft); its verdict and learning can still be set. Logged.",
+        inputSchema: obj({
+            id: str("Draft id, e.g. D-0007"),
+            name: str("Ad name"), page: str("Page name or id"), format: str("image or video", { enum: ["image", "video"] }),
+            primary_text: str("New primary text"), primary_texts: { type: "array", items: { type: "string" } },
+            headline: str("New headline"), headlines: { type: "array", items: { type: "string" } }, descriptions: { type: "array", items: { type: "string" } },
+            link_url: str("New link"),
+            media_add: { type: "array", items: { type: "object", additionalProperties: false, properties: { url: { type: "string" }, base64: { type: "string" }, mime: { type: "string" }, filename: { type: "string" } } } },
+            media_remove: { type: "array", items: { type: "string" }, description: "File names (draft_get media[].file) to drop" },
+            angle: str("Angle"), message: str("Message"), hook_type: str("Hook type"), visual_type: str("Visual type"), narrator: str("Narrator"),
+            source: str("Source"), notes: str("Notes for the reviewer"),
+            submit: { type: "boolean", description: "Send to review" },
+            withdraw: { type: "boolean", description: "Take it off the board (kept for the record)" },
+            verdict: str("For a staged ad: winner | loser | mixed | untested", { enum: [...VERDICTS] }),
+            learning: str("For a staged ad: what it taught us"),
+        }, ["id"]),
+        annotations: { destructiveHint: false },
+        async run(a, who) {
+            const d = await getDraft(a.id);
+            need(d, `no draft ${a.id}`);
+            const patch: Record<string, unknown> = {};
+            if (a.name)
+                patch.name = String(a.name).slice(0, 120);
+            if (a.page) {
+                const p = await resolvePage(a.page);
+                need(p, `unknown page '${a.page}'`);
+                patch.page_id = p.id;
+                patch.page_name = p.name;
+            }
+            if (a.format)
+                patch.format = a.format;
+            if (a.primary_text != null || a.primary_texts)
+                patch.primary_texts = textList(a.primary_text, a.primary_texts);
+            if (a.headline != null || a.headlines)
+                patch.headlines = textList(a.headline, a.headlines);
+            if (a.descriptions)
+                patch.descriptions = textList(null, a.descriptions);
+            if (a.link_url)
+                patch.link_url = String(a.link_url).trim();
+            if (a.source !== undefined)
+                patch.source = a.source;
+            if (a.notes !== undefined)
+                patch.notes = String(a.notes).slice(0, 1500);
+            const tagIn = Object.fromEntries(["angle", "message", "hook_type", "visual_type", "narrator"].filter((k) => a[k] !== undefined).map((k) => [k, a[k]]));
+            if (Object.keys(tagIn).length) {
+                const { patch: t, errors } = cleanTags(tagIn);
+                need(!errors.length, `tags: ${errors.join("; ")}`);
+                patch.tags = { ...(d.tags || {}), ...t };
+            }
+            let mediaErrors: string[] = [];
+            if (a.media_add?.length || a.media_remove?.length) {
+                let media = (d.media || []).filter((m: any) => !(a.media_remove || []).includes(m.file));
+                const added = await addMedia(d.id, a.media_add || []);
+                mediaErrors = added.errors;
+                for (const m of added.saved)
+                    if (!media.some((x: any) => x.sha256 === m.sha256))
+                        media.push(m);
+                patch.media = media;
+            }
+            if (a.verdict || a.learning) {
+                need(d.status === "staged", "verdict and learning are for staged ads");
+                if (a.verdict)
+                    patch.verdict = a.verdict;
+                if (a.learning)
+                    patch.learning = String(a.learning).slice(0, 1000);
+            }
+            if (a.withdraw) {
+                need(d.status !== "staged", "a staged ad is live in Meta; pause it there instead");
+                patch.status = "withdrawn";
+            }
+            const fmt = (patch.format || d.format) as string, media = (patch.media || d.media || []) as any[];
+            if (a.submit) {
+                need(["draft", "changes_requested", "rejected", "withdrawn"].includes(d.status) || d.status === "in_review", `${d.id} is ${d.status}`);
+                need(mediaReady(fmt, media), `${fmt === "image" ? "an image" : "a video"} ad needs its ${fmt} file before review`);
+                patch.status = "in_review";
+                patch.submitted_at = new Date().toISOString();
+            }
+            need(Object.keys(patch).length, "nothing to change");
+            const saved = await writeDraft(d, patch, who, a.submit ? "resubmitted" : "edited");
+            await audit(who, "draft_update", "ad_drafts", { id: d.id, fields: Object.keys(patch), status: saved.status });
+            return { ok: true, id: saved.id, status: saved.status, back_to_review: d.status !== saved.status && saved.status === "in_review", media_errors: mediaErrors.length ? mediaErrors : undefined, warnings: copyWarnings(saved) };
+        },
+    },
+    {
+        name: "drafts_list",
+        description: "Ads waiting or decided: filter by status (in_review = waiting for a founder; changes_requested = the reviewer's note says what to fix; approved = cleared, waiting to be staged by the operator's Claude Code; staged; rejected; draft), by test or by who made it. Each with the latest review (who, when, decision, note).",
+        inputSchema: obj({
+            status: { type: "array", items: { type: "string", enum: DRAFT_STATUSES as unknown as string[] }, description: "Statuses to include (default all but withdrawn)" },
+            test_id: str("Only this test"), created_by: str("Only drafts made by this person (the name their MCP token signs with)"),
+            limit: int("Max drafts (default 50)"),
+        }), annotations: RO,
+        async run(a) {
+            let list = (await safeSelect("ad_drafts")).filter((d: any) => (a.status?.length ? a.status.includes(d.status) : d.status !== "withdrawn"));
+            if (a.test_id)
+                list = list.filter((d: any) => d.test_id === a.test_id);
+            if (a.created_by)
+                list = list.filter((d: any) => d.created_by === a.created_by);
+            list.sort((x: any, y: any) => String(y.updated_at || y.created_at).localeCompare(String(x.updated_at || x.created_at)));
+            const counts: Record<string, number> = {};
+            for (const d of await safeSelect("ad_drafts"))
+                counts[d.status] = (counts[d.status] || 0) + 1;
+            return {
+                counts, drafts: list.slice(0, clampLimit(a.limit, 50, 500)).map((d: any) => ({
+                    id: d.id, test_id: d.test_id, name: d.name, status: d.status, cleared: isCleared(d), created_by: d.created_by, created_at: d.created_at, page_name: d.page_name, format: d.format,
+                    primary_text: d.primary_texts?.[0] ? String(d.primary_texts[0]).slice(0, 300) : null, headline: d.headlines?.[0] || null, media: (d.media || []).length,
+                    review: d.review || (d.reviews || []).at(-1) || null, staged: d.staged || null, warnings: copyWarnings(d),
+                })),
+            };
+        },
+    },
+    {
+        name: "draft_get",
+        description: "One draft in full: every text, tags, notes, review history, and its media with `upload_name` (the exact file name to upload to Meta under, which the staging guard checks) and `download` (fetch with header Authorization: Bearer <your MCP token>). images=true also shows the images. `cleared` = approved and unchanged since, the only state the operator's Claude Code may stage.",
+        inputSchema: obj({ id: str("Draft id"), images: { type: "boolean", description: "Return the images too (videos are watched on /review)" } }, ["id"]),
+        annotations: RO,
+        async run(a) {
+            const d = await getDraft(a.id);
+            need(d, `no draft ${a.id}`);
+            const base = process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "";
+            const full = withNames(d);
+            const out = {
+                ...full, cleared: isCleared(d), warnings: copyWarnings(d),
+                media: full.media.map((m: any) => ({ file: m.file, kind: m.kind, mime: m.mime, bytes: m.bytes, upload_name: m.upload_name, download: `${base}${m.url}`, duration: m.duration ?? null })),
+                staging: isCleared(d) ? "Stage: download each file, upload it to the Inflora ad account under upload_name (ads_create_upload_url file_name = upload_name, then ads_finalize_upload), ads_create_creative with exactly these texts, page and link, then ads_create_ad with the creative_id. The approval guard checks each step." : "Not cleared: it can't be staged until a founder approves it on /review.",
+            };
+            if (!a.images)
+                return out;
+            const content: any[] = [{ type: "text", text: JSON.stringify(out, null, 2) }];
+            for (const m of d.media || []) {
+                if (m.kind !== "image" || m.bytes > 4 * 1024 * 1024)
+                    continue;
+                const p = mediaPath(d.id, m.file);
+                if (existsSync(p))
+                    content.push({ type: "image", data: readFileSync(p).toString("base64"), mimeType: m.mime });
+            }
+            return { __content: content };
+        },
+    },
+    {
+        name: "draft_staged",
+        description: "Record which Meta ads a cleared draft became (the guard records the creative id itself when ads_create_ad uses one; use this for anything it could not see). Only for approved drafts. Logged.",
+        inputSchema: obj({ id: str("Draft id"), ad_ids: { type: "array", items: { type: "string" } }, creative_ids: { type: "array", items: { type: "string" } } }, ["id"]),
+        annotations: { destructiveHint: false },
+        async run(a, who) {
+            const d = await getDraft(a.id);
+            need(d, `no draft ${a.id}`);
+            need(isCleared(d), `${d.id} is not approved (or changed since it was approved)`);
+            need(a.ad_ids?.length || a.creative_ids?.length, "give ad_ids or creative_ids");
+            const s = d.staged || {};
+            const staged = { ...s, by: s.by || who, at: s.at || new Date().toISOString(), ad_ids: [...new Set([...(s.ad_ids || []), ...(a.ad_ids || []).map(String)])], creative_ids: [...new Set([...(s.creative_ids || []), ...(a.creative_ids || []).map(String)])] };
+            await db.upsert("ad_drafts", [{ ...d, staged, status: "staged", updated_at: new Date().toISOString() }], "id");
+            await audit(who, "draft_staged", "ad_drafts", { id: d.id, ad_ids: staged.ad_ids, creative_ids: staged.creative_ids });
+            return { ok: true, id: d.id, staged };
         },
     },
     {
