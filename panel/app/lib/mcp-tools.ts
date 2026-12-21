@@ -3,12 +3,39 @@ import path from "node:path";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { db, DATA_DIR, usesSupabase, economicsInputs, safeSelect } from "./data";
 import { loadDaily, sumRows } from "./daily";
-import { readSyncStatus } from "./sync";
+import { readSyncStatus, runSync } from "./sync";
+import { loadStock } from "./stock";
 import { experimentTotals, byVariable } from "../../lib/shared/brain.mjs";
+import { compute as unitEcon } from "../../lib/shared/unit-econ.mjs";
+import { codMoney, LATE_DAYS } from "../../lib/shared/cod-money.mjs";
+import { findRepeats } from "../../lib/shared/repeats.mjs";
+import { plan as batchPlan } from "../../lib/shared/batch-plan.mjs";
+import { boxStock, pendingBoxes } from "../../lib/shared/boxes.mjs";
+import { evaluate as evaluateGates } from "../../lib/shared/gates.mjs";
 export const DATA_TABLES = [
     "orders", "inventory_snapshots", "ad_account_daily", "ad_account_hourly", "metrics_daily", "experiments",
-    "batches", "production_batches", "gate_proposals", "competitors", "swipes", "angles",
+    "batches", "production_batches", "gate_proposals", "competitors", "swipes", "angles", "order_checks", "box_ledger",
 ] as const;
+const TABLE_GUIDE: Record<string, string> = {
+    orders: "Shopify orders since 2026-10-20 (server sync every 30 min). id = Shopify gid, name '#1010xx', created_at, total/subtotal/shipping/discounts (EUR), jars, tier, payment ('cod'|'card'), financial_status, fulfillment_status, cancelled_at, utm_source/campaign/content, delivery_status (delivered|in_transit|returned|not_booked|cancelled), refused, courier_last, courier_at, paid_at. Also holds customer contact fields (email, phone, ship_*): personal data, never copy into knowledge; pass `fields` to leave them out.",
+    inventory_snapshots: "Warehouse stock counts from eushipments: sku, avail_qty, taken_at.",
+    ad_account_daily: "Meta ad account per day (server sync 8/13/20 Sofia): date, spend, impressions, link_clicks, lpv, atc, ic, purchases, purchase_value.",
+    ad_account_hourly: "Meta ad account per hour: date, hour (account time zone), spend, impressions, link_clicks.",
+    metrics_daily: "Meta per ad per day (key ad_id+date): spend, impressions, cpm, link_clicks, ctr_link, cpc_link, lpv, atc, ic, purchases, revenue, roas, hook_rate, hold_rate, experiment_id, adset_id, campaign_id.",
+    experiments: "One row per ad tested: id 'EXP-0001', batch_id, angle_id, hypothesis, test_variable, variables {format, hook_type, desire, avatar, length_s, offer_shown, source_brand...}, meta_ad_id, status, verdict (KILL|ITERATE|SCALE|HOLD|UNTESTED), cause, learning.",
+    batches: "One row per ad batch / ad set: id, theme, adset_name, campaign_role (testing|zombie|second-chance|scale), gates {spend_cap, no_purchase_stop, kill, scale, window_days}, daily_budget, status.",
+    gate_proposals: "KILL/SCALE/HOLD/MOVE_* proposals waiting for the operator (status proposed|approved|rejected|executed). Never executed automatically.",
+    angles: "Ad angles: id, track, name, desire, avatar, mechanism, enemy, hook_seed, status, source.",
+    competitors: "Tracked competitor brands: name, country, tier, page_ids, product, notes.",
+    swipes: "Competitor ads collected from the Ad Library: competitor_id, page_name, format, headline, primary_text, transcript, language, status, tags.",
+    production_batches: "Our jar production runs: qty, label_version, status, expiry.",
+    order_checks: "What the team decided about a flagged repeat cash-on-delivery order: id = order gid, outcome ok (ship) | cancel (duplicate) | no_answer, note, at. Write with repeat_check_record.",
+    box_ledger: "Shipping boxes (eushipments does not track them): kind count (resets the total) | receipt (adds), small, large, supplier. Write with boxes_record.",
+    knowledge: "Shared notes both Claudes write (learnings, decisions, SOPs, competitor moves, post-mortems, research). Read with knowledge_search.",
+    audit_log: "Every write through the MCP and the panel: actor, action, target, detail.",
+};
+const SAFE_ORDER = ["id", "name", "created_at", "total", "jars", "tier", "payment", "financial_status", "fulfillment_status", "delivery_status", "refused", "courier_last", "courier_at", "paid_at", "ship_city"];
+const safeOrder = (o: any) => o && Object.fromEntries(SAFE_ORDER.map((f) => [f, o[f] ?? null]));
 const READ_TABLES = new Set<string>([...DATA_TABLES, "knowledge", "audit_log"]);
 const WRITE_TABLES = new Set<string>([...DATA_TABLES, "knowledge"]);
 const OVERWRITTEN_BY_SYNC: Record<string, string> = {
@@ -77,7 +104,14 @@ export const TOOLS: Tool[] = [
             const kinds: Record<string, number> = {};
             for (const k of await safeSelect("knowledge"))
                 kinds[k.kind] = (kinds[k.kind] || 0) + 1;
-            return { brand: "Inflora (BG, EUR)", store: usesSupabase ? "supabase" : "files", tables, knowledge_by_kind: kinds, last_sync: readSyncStatus(), at: new Date().toISOString() };
+            const empty = Object.entries(tables).filter(([, n]) => !n).map(([t]) => t);
+            return {
+                brand: "Inflora (BG, EUR)", store: usesSupabase ? "supabase" : "files", tables, table_guide: TABLE_GUIDE,
+                empty_tables: empty.length ? `${empty.join(", ")}: no rows on the server yet, so tools built on them return nothing` : null,
+                knowledge_by_kind: kinds,
+                rules_hint: "The house rules (test structure, kill rules, break-even, positioning, wording, image safety) are knowledge entries: knowledge_search with kind 'sop' or 'decision'.",
+                last_sync: readSyncStatus(), at: new Date().toISOString(),
+            };
         },
     },
     {
@@ -98,7 +132,7 @@ export const TOOLS: Tool[] = [
     },
     {
         name: "query",
-        description: "Read rows from any panel table. Filter with exact matches (where) or value lists (in), sort with order like 'date.desc', limit rows and choose fields. Tables: orders, ad_account_daily, ad_account_hourly, metrics_daily (per-ad per-day), experiments (one row per ad with hypothesis, variables, verdict), batches, angles, swipes, competitors, inventory_snapshots, production_batches, gate_proposals, knowledge, audit_log.",
+        description: "Read rows from any panel table. Filter with exact matches (where) or value lists (in), sort with order like 'date.desc', limit rows and choose fields. Tables: orders, ad_account_daily, ad_account_hourly, metrics_daily (per-ad per-day), experiments (one row per ad with hypothesis, variables, verdict), batches, angles, swipes, competitors, inventory_snapshots, production_batches, gate_proposals, order_checks, box_ledger, knowledge, audit_log. panel_status has a column guide per table. orders holds customer contact data: pass `fields` to leave it out, and never copy it into knowledge.",
         inputSchema: obj({
             table: tableArg(READ_TABLES),
             where: { type: "object", description: "Exact-match filters, e.g. {\"status\":\"live\"}", additionalProperties: true },
@@ -128,9 +162,123 @@ export const TOOLS: Tool[] = [
     },
     {
         name: "economics",
-        description: "The unit-economics inputs the panel uses (prices, COGS, shipping, COD fees, refusal rate, VAT). Break-even and max cost per sale come from these.",
+        description: "Unit economics, computed by the same module as the Economics page (`tools/unit-econ.mjs`): break-even ROAS, max cost per sale (CPA), buy-target CPA, AOV, expected contribution per order, and the per-tier table (1/2/3 jars), plus the raw inputs and which inputs are still unconfirmed. Optional what-ifs change the result only, nothing is saved. Do not recompute these numbers yourself.",
+        inputSchema: obj({
+            manufacturing: { type: "number", description: "What-if: manufacturing €/jar" },
+            refusal_pct: { type: "number", description: "What-if: % of COD parcels not picked up" },
+            cod_share_pct: { type: "number", description: "What-if: % of orders paid cash on delivery" },
+            vat_registered: { type: "boolean", description: "What-if: VAT-registered or not" },
+            include_inputs: { type: "boolean", description: "Also return the raw inputs document (default true)" },
+        }), annotations: RO,
+        async run(a) {
+            const inputs = economicsInputs();
+            const o: Record<string, unknown> = {};
+            if (a.manufacturing != null)
+                o.manufacturing = Number(a.manufacturing);
+            if (a.refusal_pct != null)
+                o.refusal = Number(a.refusal_pct) / 100;
+            if (a.cod_share_pct != null)
+                o.codShare = Number(a.cod_share_pct) / 100;
+            if (a.vat_registered != null)
+                o.vatRegistered = !!a.vat_registered;
+            const ue = unitEcon(inputs, o);
+            const unconfirmed = Object.entries({ ...inputs.landed_per_jar, ...inputs.per_order })
+                .filter(([, v]: any) => v?.status === "unknown" || v?.status === "planning")
+                .map(([k, v]: any) => ({ input: k, status: v.status, source: v.source ?? null }));
+            return {
+                what_if: Object.keys(o).length ? o : null,
+                break_even_roas: ue.blended.beroas, max_cpa: ue.blended.maxCpa, target_cpa: ue.blended.targetCpa,
+                aov: ue.blended.aov, expected_contribution_per_order: ue.blended.expectedContribution,
+                tiers: ue.tiers, assumptions: ue.assumptions, unconfirmed_inputs: unconfirmed,
+                note: "BEROAS is against Meta-reported purchase value. The operator's own break-even and scaling rules are knowledge entries (knowledge_search q='break-even'); they win over these planning numbers.",
+                inputs: a.include_inputs === false ? undefined : inputs,
+            };
+        },
+    },
+    {
+        name: "cod_money",
+        description: "Cash-on-delivery money, as on the Profit page: confirmed (paid out by eushipments, and the last 7 days), picked up but not confirmed yet (with the late ones, 5+ days), still out with the courier (and at the office, and how much of it to expect at the measured pickup rate), and parcels that came back. Order lists carry order number, amount and courier status only, no customer data.",
         inputSchema: obj({}), annotations: RO,
-        async run() { return economicsInputs(); },
+        async run() {
+            const m: any = codMoney(await safeSelect("orders", { order: "created_at.desc", limit: 5000 }));
+            return {
+                confirmed: m.confirmed,
+                picked_up_not_confirmed: { count: m.pickedUp.count, eur: m.pickedUp.eur, late_days_threshold: LATE_DAYS, late: m.pickedUp.late.map((x: any) => ({ ...safeOrder(x.order), days: x.days })) },
+                out_with_courier: m.out,
+                came_back: { count: m.back.count, eur: m.back.eur, recent: m.back.list.slice(0, 30).map(safeOrder) },
+                goal: "Parcels not picked up must stay at or below 5%.",
+            };
+        },
+    },
+    {
+        name: "repeat_orders",
+        description: "Repeat cash-on-delivery orders to check, as on the Profit page: an order from someone who ordered before (refused last time, first parcel still on the way, or ordered again right after delivery). Open = nobody has recorded an outcome yet, or 'no_answer'. Someone should call before the parcel is packed; record the result with repeat_check_record. No customer contact data is returned (look the order up in Shopify).",
+        inputSchema: obj({
+            open_only: { type: "boolean", description: "Only open items (default true)" },
+            days: int("Only orders from the last N days (default 14 for open, 60 otherwise)"),
+        }), annotations: RO,
+        async run(a) {
+            const [orders, checks] = await Promise.all([safeSelect("orders", { order: "created_at.desc", limit: 5000 }), safeSelect("order_checks")]);
+            const openOnly = a.open_only !== false;
+            const days = Number(a.days) || (openOnly ? 14 : 60);
+            const cutoff = Date.now() - days * 864e5;
+            const items = (findRepeats(orders, checks) as any[])
+                .filter((i) => (!openOnly || i.open) && Date.parse(i.order.created_at) >= cutoff)
+                .map((i) => ({ order: safeOrder(i.order), previous: i.previous.map(safeOrder), reason: i.reason, stage: i.stage, check: i.check, open: i.open }));
+            return { days, open_only: openOnly, count: items.length, items };
+        },
+    },
+    {
+        name: "inventory_plan",
+        description: "Stock and reorder plan, as on the Inventory page (same modules): sellable jars now, sales pace (last 7 days), days of stock left, stockout date, the latest date to order the next production batch and when it would arrive, batch-size options with their cash curve, the largest batch cash allows, and shipping boxes (small/large left, days left, order-now flag). What-ifs change the plan only.",
+        inputSchema: obj({
+            jars_per_day: { type: "number", description: "What-if sales pace (default: last-7-day average)" },
+            growth_pct_per_week: { type: "number", description: "Demand growth per week (default 25)" },
+            max_jars_per_day: { type: "number", description: "Demand ceiling (default 60)" },
+            cash: { type: "number", description: "Cash on hand for the batch, € (default 5000)" },
+            cpa: { type: "number", description: "Ad cost per sale, € (default 15)" },
+            options: { type: "array", items: { type: "number" }, description: "Batch sizes to compare (default [1500,2500,4000])" },
+        }), annotations: RO,
+        async run(a) {
+            const S = await loadStock();
+            const v = a.jars_per_day != null ? Number(a.jars_per_day) : S.pace;
+            const inputs = economicsInputs();
+            const ue = unitEcon(inputs);
+            const jpo = ue.tiers.reduce((s: number, t: any) => s + t.jars * t.mix, 0);
+            const T = inputs.production_terms, L = inputs.landed_per_jar;
+            const unitCost = (L.manufacturing.value + L.label.value) * (inputs.vat.registered ? 1 : 1 + inputs.vat.rate);
+            const cpa = Number(a.cpa ?? 15);
+            const r: any = batchPlan({
+                today: today(), stock: S.stock, jarsPerDay: Math.max(v, 0.1), growthPerWeek: Number(a.growth_pct_per_week ?? 25) / 100,
+                maxJarsPerDay: Number(a.max_jars_per_day ?? 60), leadDays: T.lead_days_max, intakeDays: T.warehouse_intake_days, bufferDays: 7,
+                unitCost, depositPct: T.deposit_pct, cash: Number(a.cash ?? 5000), cashFloor: 1500,
+                contributionPerJar: ue.blended.expectedContribution / jpo - unitCost, adSpendPerJar: (cpa * ue.assumptions.adCostFactor) / jpo,
+                codLagDays: 3, horizonDays: 90, options: Array.isArray(a.options) && a.options.length ? a.options.map(Number) : [1500, 2500, 4000],
+            });
+            const boxes = (boxStock as any)({ ledger: await safeSelect("box_ledger"), orders: S.orders });
+            return {
+                stock_jars: S.stock, counted_at: S.takenAt, pace_jars_per_day: S.pace, days_left: v > 0 ? S.stock / v : null,
+                production_batches: S.batches,
+                plan: { ...r, options: r.options.map((o: any) => ({ ...o, curve: undefined })) },
+                boxes,
+            };
+        },
+    },
+    {
+        name: "gates_check",
+        description: "Run the pre-committed kill/scale gates over the live experiments right now (same module as `node tools/gates.mjs`) and return what each ad would get: KILL, SCALE, HOLD, MOVE_ZOMBIE or MOVE_SECOND_CHANCE, with the reason and its numbers. Read-only: it saves nothing and touches no ads. Every action needs the operator's OK. Also lists the stored proposals still waiting.",
+        inputSchema: obj({}), annotations: RO,
+        async run() {
+            const [experiments, batches, metrics, proposals] = await Promise.all([
+                safeSelect("experiments"), safeSelect("batches"), safeSelect("metrics_daily"), safeSelect("gate_proposals", { order: "created_at.desc", limit: 200 }),
+            ]);
+            const out = evaluateGates({ experiments, batches, metrics });
+            return {
+                evaluated: out,
+                waiting_for_operator: proposals.filter((p) => p.status === "proposed"),
+                note: experiments.length ? undefined : "No experiments on the server yet, so there is nothing to evaluate. For Inflora the operator's rules live in knowledge (kind 'sop'): read those and apply them to metrics_daily instead.",
+            };
+        },
     },
     {
         name: "knowledge_search",
@@ -258,6 +406,74 @@ export const TOOLS: Tool[] = [
             const out = await db.update(a.table, a.where, a.patch);
             await audit(who, "rows_update", a.table, { where: a.where, fields: Object.keys(a.patch), rows: out.length });
             return { ok: true, table: a.table, changed: out.length, note: syncNote(a.table) };
+        },
+    },
+    {
+        name: "repeat_check_record",
+        description: "Record what happened with a flagged repeat cash-on-delivery order (the buttons under 'Repeat orders to check'): ok = called, real order, ship it · cancel = duplicate, do not ship · no_answer = keep it on the list · reopen = undo. Only after a person actually called or decided. Logged.",
+        inputSchema: obj({
+            id: str("The order's Shopify gid from repeat_orders, e.g. 'gid://shopify/Order/123'"),
+            outcome: str("Result", { enum: ["ok", "cancel", "no_answer", "reopen"] }),
+            note: str("Optional, max 300 chars. No phone numbers or addresses."),
+        }, ["id", "outcome"]),
+        annotations: { destructiveHint: false },
+        async run(a, who) {
+            need(String(a.id).startsWith("gid://shopify/Order/"), "id must be a Shopify order gid");
+            need(["ok", "cancel", "no_answer", "reopen"].includes(a.outcome), "bad outcome");
+            const [order] = await db.select("orders", { eq: { id: a.id } });
+            need(order, `no order ${a.id}`);
+            await db.upsert("order_checks", [{
+                    id: a.id, name: order.name || null, outcome: a.outcome === "reopen" ? null : a.outcome,
+                    note: String(a.note || "").slice(0, 300) || null, at: new Date().toISOString(), role: `mcp:${who}`,
+                }], "id");
+            await audit(who, "repeat_check_record", "order_checks", { id: a.id, name: order.name, outcome: a.outcome });
+            return { ok: true, order: order.name, outcome: a.outcome };
+        },
+    },
+    {
+        name: "boxes_record",
+        description: "Record shipping boxes (the Inventory page form): kind 'receipt' = boxes delivered (adds to the total), kind 'count' = a warehouse count (resets the total; the boxes still owed to orders waiting to be packed are stored with it so they are not counted twice). Logged.",
+        inputSchema: obj({
+            kind: str("receipt or count", { enum: ["receipt", "count"] }),
+            small: int("Small boxes (1 jar)"),
+            large: int("Big boxes (2-3 jars)"),
+            supplier: str("Optional supplier"),
+            note: str("Optional note"),
+        }, ["kind"]),
+        annotations: { destructiveHint: false },
+        async run(a, who) {
+            const n = (x: unknown) => Math.max(0, Math.round(Number(x || 0)));
+            const small = n(a.small), large = n(a.large);
+            need(a.kind === "count" || small || large, "a receipt needs small or large boxes");
+            const row: Record<string, unknown> = {
+                at: new Date().toISOString(), kind: a.kind, small, large, pending_small: 0, pending_large: 0,
+                supplier: String(a.supplier || "").slice(0, 80) || null, note: String(a.note || "").slice(0, 200) || null,
+            };
+            if (a.kind === "count") {
+                const p = pendingBoxes(await safeSelect("orders", { order: "created_at.desc", limit: 5000 })) as {
+                    small: number;
+                    large: number;
+                };
+                row.pending_small = p.small;
+                row.pending_large = p.large;
+            }
+            const [saved] = await db.insert("box_ledger", row);
+            await audit(who, "boxes_record", "box_ledger", { kind: a.kind, small, large });
+            return { ok: true, entry: saved };
+        },
+    },
+    {
+        name: "sync_now",
+        description: "Pull fresh data now, the same as the ↻ Refresh button: Shopify orders + eushipments courier and stock, and Meta spend unless meta=false. Takes 10-30 s. If a run finished in the last 60 s, that run is returned instead. The server already syncs orders every 30 min (07-23 Sofia) and Meta at 8/13/20, so only call it when you need numbers fresher than last_sync.",
+        inputSchema: obj({ meta: { type: "boolean", description: "Also pull Meta (default true; Meta is rate-limited, use sparingly)" } }),
+        annotations: { destructiveHint: false },
+        async run(a, who) {
+            const last = readSyncStatus();
+            if (last?.ok && Date.now() - Date.parse(last.at) < 60000)
+                return { ...last, cached: true };
+            const status = await runSync("manual", { meta: a.meta !== false });
+            await audit(who, "sync_now", "sync", { ok: status.ok, meta: a.meta !== false });
+            return status;
         },
     },
     {

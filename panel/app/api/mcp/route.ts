@@ -6,7 +6,9 @@ const MCP_VERSION = "2025-06-18";
 const SUPPORTED = new Set(["2025-06-18", "2025-03-26", "2024-11-05"]);
 const INSTRUCTIONS = [
     "Inflora panel: the shared brain for the Inflora (BG) business. Call panel_status first.",
-    "Numbers: daily_numbers (same math as the panel Overview), query (any table), creative_brain, economics.",
+    "Numbers, all from the panel's own modules (never recompute them): daily_numbers (Overview: spend, funnel, orders, clean profit per day), economics (break-even ROAS, max CPA, tiers, what-ifs), cod_money (cash-on-delivery money), repeat_orders (repeat COD orders to call), inventory_plan (stock, reorder date, batch sizes, boxes), gates_check (kill/scale gates), creative_brain (what each creative variable did), query (any table; panel_status has the column guide).",
+    "Actions: sync_now (fresh data), repeat_check_record, boxes_record, rows_upsert / rows_update; anything that spends money or touches ads stays with the operator.",
+    "The house rules (test structure, kill rules, break-even, positioning, BG wording, image safety) are knowledge entries with kind 'sop' or 'decision': read them before advising on ads.",
     "Before planning ads, offers or research, call knowledge_search: the other Claude may already have written the answer.",
     "After a decision, a verdict, a competitor move or a learning, write it with knowledge_add (one fact per entry, with its source).",
     "Never write secrets, tokens or customer personal data into knowledge. Prefer rows_upsert over table_replace; every write is logged and replaces are backed up.",
