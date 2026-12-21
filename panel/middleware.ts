@@ -9,6 +9,8 @@ export async function middleware(req: NextRequest) {
     const { pathname } = req.nextUrl;
     if (PUBLIC_PATHS.has(pathname) || KEY_GATED.has(pathname))
         return NextResponse.next();
+    if (pathname.startsWith("/api/mcp/") || pathname.startsWith("/.well-known/"))
+        return NextResponse.next();
     if (SESSION_OR_KEY.has(pathname) && req.headers.get("x-ingest-key"))
         return NextResponse.next();
     const claims = await verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, process.env.SESSION_SECRET);
