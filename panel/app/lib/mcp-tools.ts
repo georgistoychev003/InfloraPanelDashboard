@@ -12,7 +12,9 @@ import { findRepeats } from "../../lib/shared/repeats.mjs";
 import { plan as batchPlan } from "../../lib/shared/batch-plan.mjs";
 import { boxStock, pendingBoxes } from "../../lib/shared/boxes.mjs";
 import { evaluate as evaluateGates } from "../../lib/shared/gates.mjs";
-import { TAXONOMY, FREE_FIELDS, DIMENSIONS, cleanTags, autoTags } from "../../lib/shared/creative-tags.mjs";
+import { TAXONOMY, FREE_FIELDS, DIMENSIONS, cleanTags, autoTags, cleanSource, FAMILIES, MAIN_FAMILY, familyLabel } from "../../lib/shared/creative-tags.mjs";
+import { sourcesReport } from "../../lib/shared/sources.mjs";
+const adLibraryIdOf = (v: unknown) => ((cleanSource as any)({ source_ad_id: v }).patch.source_ad_id as string | undefined);
 import { library, creativeResults, split as splitBy } from "../../lib/shared/winners.mjs";
 import { board, unreviewedAds, isCleared, nextId, copyWarnings, HOUSE_RULES, TEST_STATUSES, VERDICTS, DRAFT_STATUSES } from "../../lib/shared/approvals.mjs";
 import { APPROVALS_SINCE, createDraft, fetchMedia, getDraft, mediaPath, pages, resolvePage, saveMedia, textList, withNames, writeDraft } from "./drafts";
@@ -91,6 +93,29 @@ const str = (description: string, extra: Record<string, unknown> = {}) => ({ typ
 const int = (description: string) => ({ type: "integer", description });
 const tableArg = (set: Set<string>) => str("Table name", { enum: [...set] });
 const RO = { readOnlyHint: true };
+const SOURCE_PROPS = {
+    source_kind: { type: "string", enum: ["swipe", "own", "original"], description: "swipe = adapted from a competitor ad; own = carries one of our ads forward; original = new" },
+    source_ad_id: { type: "string", description: "Ad Library id or link of the competitor ad it adapts (sets source_kind swipe)" },
+    source_page: { type: "string", description: "That ad's page name as the Ad Library shows it (its competitor family is set from it)" },
+    source_family: { type: "string", description: `Competitor family key (${Object.keys(FAMILIES).join(", ") || "none defined"}) or 'none'. Set by itself from source_page` },
+    source_days: { type: "number", description: "Days the source ad had been running when we swiped it" },
+    own_parent: { type: "string", description: "Name of our ad it carries forward (sets source_kind own)" },
+    source_note: { type: "string", description: "One line: what was taken (body, hook, image)" },
+};
+async function reuseWarnings(d: any): Promise<string[]> {
+    const id = d.lineage?.source_ad_id;
+    if (!id)
+        return [];
+    const [ads, drafts] = await Promise.all([safeSelect("ads"), safeSelect("ad_drafts")]);
+    const ours = [...new Set(ads.filter((x: any) => String(x.source_ad_id || "") === String(id)).map((x: any) => String(x.name || "").replace(/^([A-Z]{1,3} \| )+/, "").replace(/ - Copy.*$/, "")))];
+    const other = drafts.filter((x: any) => x.id !== d.id && x.status !== "withdrawn" && String(x.lineage?.source_ad_id || "") === String(id)).map((x: any) => `${x.id} ${x.name}`);
+    const out: string[] = [];
+    if (ours.length)
+        out.push(`Ad Library ${id} was already adapted: ${ours.slice(0, 5).join(", ")}${ours.length > 5 ? "…" : ""}. Check swipe_sources(source_ad_id) before making a near-variant.`);
+    if (other.length)
+        out.push(`Another draft adapts the same ad: ${other.join(", ")}.`);
+    return out;
+}
 function need(ok: unknown, msg: string): asserts ok { if (!ok)
     throw new Error(msg); }
 const today = () => new Date().toISOString().slice(0, 10);
@@ -169,13 +194,15 @@ export const TOOLS: Tool[] = [
             in: { type: "object", description: "Value-list filters, e.g. {\"ad_id\":[\"1\",\"2\"]}", additionalProperties: { type: "array" } },
             order: str("Sort, e.g. 'date.desc'"),
             limit: int("Max rows (default 100, max 2000)"),
+            offset: int("Skip this many rows first (for paging past 2000)"),
             fields: { type: "array", items: { type: "string" }, description: "Only return these columns" },
         }, ["table"]), annotations: RO,
         async run(a) {
             need(READ_TABLES.has(a.table), `unknown table '${a.table}'`);
             const all = await db.select(a.table, { eq: a.where || {}, in: a.in || {}, order: a.order });
             const limit = clampLimit(a.limit);
-            return { table: a.table, matched: all.length, returned: Math.min(all.length, limit), rows: pick(all.slice(0, limit), a.fields) };
+            const off = Math.max(0, Number(a.offset) || 0), rows = all.slice(off, off + limit);
+            return { table: a.table, matched: all.length, returned: rows.length, offset: off || undefined, rows: pick(rows, a.fields) };
         },
     },
     {
@@ -322,9 +349,10 @@ export const TOOLS: Tool[] = [
         inputSchema: obj({
             from: str("First day YYYY-MM-DD (default: all data)"),
             to: str("Last day YYYY-MM-DD (default today)"),
-            dims: { type: "array", items: { type: "string", enum: [...DIMENSIONS] }, description: "Splits to return (default angle, visual_type, message, hook_type)" },
+            dims: { type: "array", items: { type: "string", enum: [...DIMENSIONS] }, description: "Splits to return (default angle, visual_type, message, hook_type, source). source = competitor family / other competitor / our own iteration / original; source_root = what an iteration traces back to; source_page = the competitor page" },
             angle: str("Only creatives with this angle"), message: str("Only this message slug"), visual_type: str("Only this visual type"),
             hook_type: str("Only this hook type"), format: str("Only 'video' or 'image'"), page: str("Only this page name"),
+            source: str(`Only creatives from this source: ${Object.values(FAMILIES).map((f: any) => `'${f.label}'`).join(", ")}${Object.keys(FAMILIES).length ? ", " : ""}'other competitor', 'our own iteration' or 'original'`),
             winners_only: { type: "boolean", description: "List only winners in `creatives` (default true)" },
             top: int("How many creatives to list (default 15, max 100)"),
             winner_roas: { type: "number", description: "ROAS a winner needs (default 2.12)" },
@@ -334,8 +362,8 @@ export const TOOLS: Tool[] = [
         }), annotations: RO,
         async run(a) {
             const [ads, metrics] = await Promise.all([safeSelect("ads"), safeSelect("metrics_daily")]);
-            const lib: any = (library as any)({ ads, metrics, from: a.from || null, to: a.to || null, product: a.product || "probiotic", winRoas: Number(a.winner_roas ?? 2.12), minTest: Number(a.min_test ?? 5), dims: a.dims?.length ? a.dims : ["angle", "visual_type", "message", "hook_type"] });
-            const filters = ["angle", "message", "visual_type", "hook_type", "format", "page"].filter((k) => a[k]);
+            const lib: any = (library as any)({ ads, metrics, from: a.from || null, to: a.to || null, product: a.product || "probiotic", winRoas: Number(a.winner_roas ?? 2.12), minTest: Number(a.min_test ?? 5), dims: a.dims?.length ? a.dims : ["angle", "visual_type", "message", "hook_type", "source"] });
+            const filters = ["angle", "message", "visual_type", "hook_type", "format", "page", "source"].filter((k) => a[k]);
             let list = lib.creatives.filter((c: any) => filters.every((k) => String(c[k] || "") === String(a[k])));
             const splits = filters.length ? Object.fromEntries(Object.keys(lib.splits).map((d) => [d, splitBy(list, d)])) : lib.splits;
             if (a.winners_only !== false)
@@ -367,13 +395,14 @@ export const TOOLS: Tool[] = [
     },
     {
         name: "ads_tag",
-        description: "Write winners-library tags for one or more creatives (angle, message, hook_type, visual_type, narrator, visual_note). Tags apply to every ad that shares the creative (zombie copies included) and survive every Meta sync. Values are checked against the definitions (see ads_untagged or winners explain=true). Logged and signed.",
+        description: "Write winners-library tags for one or more creatives (angle, message, hook_type, visual_type, narrator, visual_note) and where each came from (source_kind swipe|own|original, source_ad_id = the Ad Library id or link it was adapted from, source_page, own_parent = the ad name of our winner it carries forward). Tags apply to every ad that shares the creative (zombie copies included) and survive every Meta sync. Values are checked against the definitions (see ads_untagged or winners explain=true). Logged and signed.",
         inputSchema: obj({
             items: {
                 type: "array", description: "1-200 items",
                 items: { type: "object", additionalProperties: false, properties: {
                         creative_id: { type: "string" }, ad: { type: "string", description: "Ad id or exact ad name, if no creative_id" },
                         angle: { type: "string" }, message: { type: "string" }, hook_type: { type: "string" }, visual_type: { type: "string" }, narrator: { type: "string" }, visual_note: { type: "string" },
+                        ...SOURCE_PROPS,
                     } },
             },
         }, ["items"]),
@@ -391,7 +420,8 @@ export const TOOLS: Tool[] = [
                     results.push({ item: it.creative_id || it.ad, error: "creative not found" });
                     continue;
                 }
-                const { patch, errors } = cleanTags(it);
+                const t = cleanTags(it), src = (cleanSource as any)(it);
+                const patch = { ...t.patch, ...src.patch }, errors = [...t.errors, ...src.errors];
                 if (errors.length) {
                     results.push({ creative_id: cid, error: errors.join("; ") });
                     continue;
@@ -407,6 +437,26 @@ export const TOOLS: Tool[] = [
             await audit(who, "ads_tag", "ads", { creatives: a.items.length, ads_updated: written });
             const failed = results.filter((r) => r.error);
             return { ok: !failed.length, creatives: a.items.length - failed.length, ads_updated: written, errors: failed.length ? failed : undefined };
+        },
+    },
+    {
+        name: "swipe_sources",
+        description: `Where our ads came from and what is left to swipe. Without arguments: results by source (${familyLabel(MAIN_FAMILY) || "competitor family"} / other competitor / our own iteration / original), by root (an iteration counts toward what it traces back to) and by competitor page, the competitor ads we already adapted with our results on each, and the ${familyLabel(MAIN_FAMILY) || "family"} ads in the swipe library nobody has adapted yet (longest-running first; ads telling the same story as a used one are left out). With source_ad_id (an Ad Library id or link): has it been used, by which of our ads and drafts, and how they did. Check this before adapting a swipe, so the same ad is not adapted twice.`,
+        inputSchema: obj({
+            source_ad_id: str("An Ad Library id or link: was it used already?"),
+            family: str(`Competitor family for the unused list (${Object.keys(FAMILIES).join(", ") || "none defined"}; default the first; 'all' = every page)`),
+            page: str("Only this competitor page (its Ad Library name)"),
+            from: str("First day of results YYYY-MM-DD (default all data)"),
+            limit: int("Rows per list (default 20, max 100)"),
+            product: str("probiotic (default) or iron", { enum: ["probiotic", "iron"] }),
+        }), annotations: RO,
+        async run(a) {
+            const [ads, metrics, swipes, drafts] = await Promise.all([safeSelect("ads"), safeSelect("metrics_daily"), safeSelect("swipes"), safeSelect("ad_drafts")]);
+            const creatives = (creativeResults as any)({ ads, metrics, from: a.from || null, product: a.product || "probiotic" });
+            const sid = a.source_ad_id ? (adLibraryIdOf(a.source_ad_id) || String(a.source_ad_id)) : null;
+            const fam = a.family === "all" ? null : a.family || (a.page ? null : MAIN_FAMILY);
+            need(!fam || (FAMILIES as any)[fam], `unknown family '${a.family}'; known: ${Object.keys(FAMILIES).join(", ")}, all`);
+            return (sourcesReport as any)({ creatives, swipes, drafts, family: fam, page: a.page || null, sourceId: sid, limit: clampLimit(a.limit, 20, 100) });
         },
     },
     {
@@ -509,7 +559,8 @@ export const TOOLS: Tool[] = [
             link_url: str("Where the ad goes, e.g. https://tryinflora.com/products/..."),
             media: { type: "array", description: "Files: each {url} (a direct link that returns the file itself, e.g. a Higgsfield result or a Dropbox link ending ?dl=1; Google Drive share pages fail) or {base64, mime, filename} (small images only). Images jpg/png/gif/webp ≤ 30 MB, videos mp4/mov ≤ 300 MB.", items: { type: "object", additionalProperties: false, properties: { url: { type: "string" }, base64: { type: "string" }, mime: { type: "string" }, filename: { type: "string" } } } },
             angle: str("Winners-library angle"), message: str("Message slug"), hook_type: str("Hook type"), visual_type: str("Visual type"), narrator: str("Narrator"),
-            source: str("Where it comes from: the swiped ad, the winner it carries forward, or 'original'"),
+            source: str("Where it comes from, in words (optional; the structured fields below are what the library counts)"),
+            ...SOURCE_PROPS,
             notes: str("Anything the reviewer should know"),
             submit: { type: "boolean", description: "Send to review now (default true)" },
         }, ["test_id", "name", "page", "format", "link_url"]),
@@ -523,10 +574,13 @@ export const TOOLS: Tool[] = [
             need(primary.length, "primary_text is required");
             const { patch: tags, errors } = cleanTags({ angle: a.angle, message: a.message, hook_type: a.hook_type, visual_type: a.visual_type, narrator: a.narrator });
             need(!errors.length, `tags: ${errors.join("; ")}`);
+            const src = (cleanSource as any)(a);
+            need(!src.errors.length, `source: ${src.errors.join("; ")}`);
+            need(src.patch.source_kind, "say where the ad comes from: source_ad_id (the Ad Library id or link it adapts), own_parent (our ad it carries forward) or source_kind='original'");
             const d = await createDraft({
                 test_id: test.id, name: String(a.name).slice(0, 120), page_id: page.id, page_name: page.name, format: a.format,
                 primary_texts: primary, headlines: textList(a.headline, a.headlines), descriptions: textList(null, a.descriptions),
-                link_url: String(a.link_url).trim(), tags: Object.keys(tags).length ? tags : null, source: a.source || null, notes: a.notes ? String(a.notes).slice(0, 1500) : null,
+                link_url: String(a.link_url).trim(), tags: Object.keys(tags).length ? tags : null, lineage: src.patch, source: a.source || null, notes: a.notes ? String(a.notes).slice(0, 1500) : null,
                 status: "draft", review: null,
             }, who);
             const media = await addMedia(d.id, a.media || []);
@@ -535,7 +589,7 @@ export const TOOLS: Tool[] = [
             await audit(who, "draft_submit", "ad_drafts", { id: d.id, test: test.id, status: saved.status, media: media.saved.length });
             return {
                 ok: true, id: saved.id, status: saved.status, media: saved.media.length, media_errors: media.errors.length ? media.errors : undefined,
-                warnings: copyWarnings(saved), review_page: "/review",
+                warnings: [...copyWarnings(saved), ...(await reuseWarnings(saved))], review_page: "/review",
                 note: saved.status === "in_review" ? "Waiting for a founder to read and approve it on /review." : `Not in review yet: ${ready ? "submit=false; send it with draft_update(submit=true)" : `${a.format === "image" ? "an image" : "a video"} ad needs its ${a.format} file. Upload it on the panel /review page (section 'Being fixed or not sent yet', 'Add or remove a file') and it goes to review by itself, or pass a direct link with draft_update(media_add)`}.`,
             };
         },
@@ -552,7 +606,7 @@ export const TOOLS: Tool[] = [
             media_add: { type: "array", items: { type: "object", additionalProperties: false, properties: { url: { type: "string" }, base64: { type: "string" }, mime: { type: "string" }, filename: { type: "string" } } } },
             media_remove: { type: "array", items: { type: "string" }, description: "File names (draft_get media[].file) to drop" },
             angle: str("Angle"), message: str("Message"), hook_type: str("Hook type"), visual_type: str("Visual type"), narrator: str("Narrator"),
-            source: str("Source"), notes: str("Notes for the reviewer"),
+            source: str("Source in words"), ...SOURCE_PROPS, notes: str("Notes for the reviewer"),
             submit: { type: "boolean", description: "Send to review" },
             withdraw: { type: "boolean", description: "Take it off the board (kept for the record)" },
             verdict: str("For a staged ad: winner | loser | mixed | untested", { enum: [...VERDICTS] }),
@@ -591,6 +645,12 @@ export const TOOLS: Tool[] = [
                 need(!errors.length, `tags: ${errors.join("; ")}`);
                 patch.tags = { ...(d.tags || {}), ...t };
             }
+            const srcIn = Object.fromEntries(Object.keys(SOURCE_PROPS).filter((k) => a[k] !== undefined).map((k) => [k, a[k]]));
+            if (Object.keys(srcIn).length) {
+                const { patch: l, errors } = (cleanSource as any)(srcIn);
+                need(!errors.length, `source: ${errors.join("; ")}`);
+                patch.lineage = { ...(d.lineage || {}), ...l };
+            }
             let mediaErrors: string[] = [];
             if (a.media_add?.length || a.media_remove?.length) {
                 let media = (d.media || []).filter((m: any) => !(a.media_remove || []).includes(m.file));
@@ -622,7 +682,7 @@ export const TOOLS: Tool[] = [
             need(Object.keys(patch).length, "nothing to change");
             const saved = await writeDraft(d, patch, who, a.submit ? "resubmitted" : "edited");
             await audit(who, "draft_update", "ad_drafts", { id: d.id, fields: Object.keys(patch), status: saved.status });
-            return { ok: true, id: saved.id, status: saved.status, back_to_review: d.status !== saved.status && saved.status === "in_review", media_errors: mediaErrors.length ? mediaErrors : undefined, warnings: copyWarnings(saved) };
+            return { ok: true, id: saved.id, status: saved.status, back_to_review: d.status !== saved.status && saved.status === "in_review", media_errors: mediaErrors.length ? mediaErrors : undefined, warnings: [...copyWarnings(saved), ...(await reuseWarnings(saved))] };
         },
     },
     {

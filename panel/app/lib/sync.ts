@@ -3,6 +3,7 @@ import path from "node:path";
 import { existsSync, readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
 import { db, DATA_DIR } from "./data";
 import * as shared from "../../lib/shared/sync.mjs";
+import { draftTagPatches } from "../../lib/shared/approvals.mjs";
 const { syncStock, syncMeta, syncMetaAds, metaToken } = shared as unknown as {
     syncStock: (o: Record<string, unknown>) => Promise<{
         orders: number;
@@ -78,6 +79,25 @@ export function runSync(trigger: SyncStatus["trigger"], { meta = true, metaDays 
                 : { name: "Meta", ok: true, skipped: true, msg: "needs META_ADS_TOKEN (ads_read); sent from the laptop for now", ms: 0 });
         if (meta && cfg.meta)
             steps.push(await step("Meta ads", (log) => syncMetaAds({ env: process.env, db, days: metaDays, log })));
+        if (meta && cfg.meta)
+            steps.push(await step("Draft tags", async (log) => {
+                const sel = async (t: string) => { try {
+                    return ((await db.select(t)) as Record<string, any>[]) || [];
+                }
+                catch {
+                    return [];
+                } };
+                const [drafts, ads] = await Promise.all([sel("ad_drafts"), sel("ads")]);
+                const patches = (draftTagPatches as any)(drafts, ads) as {
+                    creative_id: string;
+                    draft: string;
+                    patch: Record<string, unknown>;
+                }[];
+                for (const p of patches)
+                    await db.update("ads", { creative_id: p.creative_id }, { ...p.patch, tagged_by: `draft:${p.draft}`, tagged_at: new Date().toISOString() });
+                log(`${patches.length} creatives tagged from approved drafts`);
+                return { tagged: patches.length };
+            }));
         const status: SyncStatus = { at: new Date().toISOString(), trigger, ok: steps.every((s) => s.ok), steps };
         mkdirSync(DATA_DIR, { recursive: true });
         const tmp = `${STATUS()}.${process.pid}.tmp`;

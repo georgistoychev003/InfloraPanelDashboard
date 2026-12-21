@@ -1,4 +1,4 @@
-import { autoTags, DIMENSIONS, TAG_FIELDS } from './creative-tags.mjs';
+import { autoTags, DIMENSIONS, TAG_FIELDS, FAMILIES } from './creative-tags.mjs';
 const r2 = (x) => (x == null || !Number.isFinite(x) ? null : Math.round(x * 100) / 100);
 const stripCopy = (name) => String(name || '').replace(/^([A-Z]{1,3} \| )+/, '').replace(/ - Copy$/i, '');
 export function creativeResults({ ads = [], metrics = [], from = null, to = null, product = 'probiotic', winRoas = 2.12, minTest = 5 } = {}) {
@@ -36,6 +36,20 @@ export function creativeResults({ ads = [], metrics = [], from = null, to = null
         if (!c.last || m.date > c.last)
             c.last = m.date;
     }
+    const byName = new Map();
+    for (const c of C.values())
+        byName.set(stripCopy(c.rep.name).toLowerCase(), c.rep);
+    const label = (r) => (r.source_family && FAMILIES[r.source_family] ? FAMILIES[r.source_family].label : r.source_page ? 'other competitor' : null);
+    const sourceOf = (r) => (r.source_kind === 'swipe' ? label(r) || 'other competitor' : r.source_kind === 'own' ? 'our own iteration' : r.source_kind === 'original' ? 'original' : null);
+    const rootOf = (r, depth = 0) => {
+        if (r.source_kind === 'swipe' || (r.source_kind === 'own' && (r.source_family || r.source_page)))
+            return label(r) || 'other competitor';
+        if (r.source_kind === 'own' && r.own_parent && depth < 6) {
+            const p = byName.get(String(r.own_parent).toLowerCase());
+            return p ? rootOf(p, depth + 1) : 'our own (parent unknown)';
+        }
+        return r.source_kind === 'original' ? 'original' : null;
+    };
     const out = [];
     for (const c of C.values()) {
         const rep = c.rep, auto = autoTags(rep);
@@ -48,6 +62,8 @@ export function creativeResults({ ads = [], metrics = [], from = null, to = null
             status: live ? 'ACTIVE' : rep.effective_status || null, page: auto.page, format: auto.format, length: auto.length, words: auto.words,
             angle: rep.angle || null, message: rep.message || null, hook_type: rep.hook_type || null, visual_type: rep.visual_type || null,
             narrator: rep.narrator || null, visual_note: rep.visual_note || null,
+            source: sourceOf(rep), source_root: rootOf(rep), source_kind: rep.source_kind || null, source_ad_id: rep.source_ad_id || null,
+            source_page: rep.source_page || null, source_family: rep.source_family || null, source_days: rep.source_days ?? null, own_parent: rep.own_parent || null,
             headline: rep.headline || null, text: rep.primary_text || null, post_id: rep.post_id || null, created: rep.created_time || null,
             spend: r2(c.spend), impressions: c.impressions, link_clicks: c.link_clicks, lpv: c.lpv, atc: c.atc, ic: c.ic,
             purchases: c.purchases, revenue: r2(c.revenue), roas: r2(roas), cpa: r2(c.purchases ? c.spend / c.purchases : null),
@@ -60,8 +76,11 @@ export function creativeResults({ ads = [], metrics = [], from = null, to = null
 }
 export function split(creatives, dim) {
     const G = new Map();
+    if (dim === 'source_page')
+        creatives = creatives.filter((c) => c.source_page);
+    const none = dim === 'source' || dim === 'source_root' ? '(no record)' : '(untagged)';
     for (const c of creatives) {
-        const v = c[dim] || '(untagged)';
+        const v = c[dim] || none;
         const g = G.get(v) || { value: v, creatives: 0, tested: 0, winners: 0, spend: 0, purchases: 0, revenue: 0, atc: 0, top: [] };
         g.creatives++;
         if (c.tested)
@@ -91,8 +110,9 @@ export function library(opts = {}) {
     const tested = creatives.filter((c) => c.tested), winners = creatives.filter((c) => c.winner);
     const spend = creatives.reduce((s, c) => s + (c.spend || 0), 0), purchases = creatives.reduce((s, c) => s + c.purchases, 0);
     const untagged = creatives.filter((c) => c.spend > 0 && !c.angle).length;
+    const unsourced = creatives.filter((c) => c.spend > 0 && !c.source).length;
     return {
-        totals: { creatives: creatives.length, tested: tested.length, winners: winners.length, hit_rate: tested.length ? r2(winners.length / tested.length) : null, spend: r2(spend), purchases, untagged_with_spend: untagged },
+        totals: { creatives: creatives.length, tested: tested.length, winners: winners.length, hit_rate: tested.length ? r2(winners.length / tested.length) : null, spend: r2(spend), purchases, untagged_with_spend: untagged, unsourced_with_spend: unsourced },
         splits, creatives,
     };
 }

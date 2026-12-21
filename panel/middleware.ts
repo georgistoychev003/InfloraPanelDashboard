@@ -33,5 +33,5 @@ export async function middleware(req: NextRequest) {
     return NextResponse.redirect(url);
 }
 export const config = {
-    matcher: ["/((?!_next/static|_next/image|_next/data|favicon.ico|api/draft-media|.*\\.(?:png|jpg|jpeg|svg|ico|webp)$).*)"],
+    matcher: ["/((?!_next/static|_next/image|_next/data|favicon.ico|api/draft-media|api/ingest|.*\\.(?:png|jpg|jpeg|svg|ico|webp)$).*)"],
 };

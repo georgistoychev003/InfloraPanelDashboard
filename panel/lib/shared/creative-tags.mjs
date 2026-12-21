@@ -109,4 +109,67 @@ export function autoTags(ad = {}) {
         page: ad.page_name || 'unknown',
     };
 }
-export const DIMENSIONS = ['angle', 'message', 'hook_type', 'visual_type', 'narrator', 'format', 'length', 'page'];
+export const SOURCE_KINDS = {
+    swipe: 'Adapted from a competitor ad: source_ad_id = its Ad Library id, source_page = its page',
+    own: 'A new version (hook, photo, format) of one of our own ads: own_parent = that ad\'s name',
+    original: 'Written from research, no source ad',
+};
+const parseFamilies = (raw) => { try {
+    const j = JSON.parse(raw || '{}');
+    return j && typeof j === 'object' ? j : {};
+}
+catch {
+    return {};
+} };
+export const FAMILIES = parseFamilies(typeof process !== 'undefined' ? process.env.SOURCE_FAMILIES : '');
+export const MAIN_FAMILY = Object.keys(FAMILIES)[0] || null;
+export const familyLabel = (k) => FAMILIES[k]?.label || k || null;
+export const SOURCE_FIELDS = ['source_kind', 'source_ad_id', 'source_page', 'source_family', 'source_days', 'own_parent', 'source_note'];
+export function familyOf(page, url) {
+    for (const [k, f] of Object.entries(FAMILIES)) {
+        if (page && f.pages.some((p) => p.toLowerCase() === String(page).trim().toLowerCase()))
+            return k;
+        if (url && f.domains.some((d) => String(url).includes(d)))
+            return k;
+    }
+    return null;
+}
+export const adLibraryId = (v) => { const m = String(v || '').match(/[?&]id=(\d{6,})/) || String(v || '').match(/^\s*(\d{6,})\s*$/); return m ? m[1] : null; };
+export function cleanSource(input = {}) {
+    const patch = {}, errors = [];
+    if (input.source_kind != null && input.source_kind !== '') {
+        if (SOURCE_KINDS[input.source_kind])
+            patch.source_kind = input.source_kind;
+        else
+            errors.push(`source_kind '${input.source_kind}' is not one of: ${Object.keys(SOURCE_KINDS).join(', ')}`);
+    }
+    if (input.source_ad_id != null && input.source_ad_id !== '') {
+        const id = adLibraryId(input.source_ad_id);
+        if (id)
+            patch.source_ad_id = id;
+        else
+            errors.push(`source_ad_id '${input.source_ad_id}' is not an Ad Library id or link`);
+    }
+    if (input.source_page)
+        patch.source_page = String(input.source_page).trim().slice(0, 80);
+    if (input.source_family != null && input.source_family !== '') {
+        if (FAMILIES[input.source_family] || input.source_family === 'none')
+            patch.source_family = input.source_family === 'none' ? null : input.source_family;
+        else
+            errors.push(`source_family '${input.source_family}' is not one of: ${Object.keys(FAMILIES).join(', ')}, none`);
+    }
+    else if (patch.source_page)
+        patch.source_family = familyOf(patch.source_page);
+    if (input.source_days != null && input.source_days !== '' && Number.isFinite(Number(input.source_days)))
+        patch.source_days = Math.round(Number(input.source_days));
+    if (input.own_parent)
+        patch.own_parent = String(input.own_parent).trim().slice(0, 80);
+    if (input.source_note)
+        patch.source_note = String(input.source_note).trim().slice(0, 200);
+    if (patch.source_ad_id && !patch.source_kind)
+        patch.source_kind = 'swipe';
+    if (patch.own_parent && !patch.source_kind)
+        patch.source_kind = 'own';
+    return { patch, errors };
+}
+export const DIMENSIONS = ['angle', 'message', 'hook_type', 'visual_type', 'narrator', 'format', 'length', 'page', 'source', 'source_root', 'source_page'];

@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { safeSelect, eur, num, pct } from "../lib/data";
 import { library, split as splitBy } from "../../lib/shared/winners.mjs";
-import { TAXONOMY } from "../../lib/shared/creative-tags.mjs";
+import { TAXONOMY, MAIN_FAMILY, familyLabel } from "../../lib/shared/creative-tags.mjs";
+import { sourcesReport } from "../../lib/shared/sources.mjs";
 export const dynamic = "force-dynamic";
 type SP = Promise<{
     r?: string;
@@ -9,13 +10,15 @@ type SP = Promise<{
     visual_type?: string;
     message?: string;
     hook_type?: string;
+    source?: string;
 }>;
 const RANGES: Record<string, {
     label: string;
     days: number | null;
 }> = { all: { label: "All time", days: null }, "30": { label: "Last 30 days", days: 30 }, "7": { label: "Last 7 days", days: 7 } };
-const FILTERS = ["angle", "visual_type", "message", "hook_type"] as const;
-const LABEL: Record<string, string> = { angle: "Angle", visual_type: "Visual", message: "Message", hook_type: "Hook", narrator: "Narrator", format: "Format", length: "Length", page: "Page" };
+const FILTERS = ["angle", "visual_type", "message", "hook_type", "source"] as const;
+const DIMS = ["angle", "visual_type", "source", "message", "hook_type", "narrator", "format", "length", "page", "source_root", "source_page"] as const;
+const LABEL: Record<string, string> = { angle: "Angle", visual_type: "Visual", message: "Message", hook_type: "Hook", narrator: "Narrator", format: "Format", length: "Length", page: "Page", source: "Made from", source_root: "Body traces back to", source_page: "Competitor page" };
 const sofiaDay = (d: Date) => d.toLocaleDateString("sv-SE", { timeZone: "Europe/Sofia" });
 const shortDay = (d?: string | null) => (d ? new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" }) : "–");
 export default async function Winners({ searchParams }: {
@@ -24,10 +27,12 @@ export default async function Winners({ searchParams }: {
     const sp = await searchParams;
     const rk = sp.r && RANGES[sp.r] ? sp.r : "all";
     const from = RANGES[rk].days ? sofiaDay(new Date(Date.now() - (RANGES[rk].days! - 1) * 864e5)) : null;
-    const [ads, metrics] = await Promise.all([safeSelect("ads"), safeSelect("metrics_daily")]);
-    const lib: any = (library as any)({ ads, metrics, from, dims: ["angle", "visual_type", "message", "hook_type", "narrator", "format", "length", "page"] });
+    const [ads, metrics, swipes, drafts] = await Promise.all([safeSelect("ads"), safeSelect("metrics_daily"), safeSelect("swipes"), safeSelect("ad_drafts")]);
+    const lib: any = (library as any)({ ads, metrics, from, dims: [...DIMS] });
+    const src: any = (sourcesReport as any)({ creatives: lib.creatives, swipes, drafts, family: MAIN_FAMILY, limit: 15 });
+    const famName = familyLabel(MAIN_FAMILY) || "Competitor";
     const active = FILTERS.filter((k) => sp[k]);
-    const pool = lib.creatives.filter((c: any) => active.every((k) => String(c[k] || "(untagged)") === sp[k]));
+    const pool = lib.creatives.filter((c: any) => active.every((k) => String(c[k] || (k === "source" ? "(no record)" : "(untagged)")) === sp[k]));
     const splits: Record<string, any[]> = active.length ? Object.fromEntries(Object.keys(lib.splits).map((d) => [d, (splitBy as any)(pool, d)])) : lib.splits;
     const winners = pool.filter((c: any) => c.winner);
     const T = lib.totals;
@@ -67,10 +72,11 @@ export default async function Winners({ searchParams }: {
         {bV ? <>Best visual: <strong>{bV.value}</strong> ({bV.purchases} sales, hit rate {pct(bV.hit_rate)}). </> : null}
         {bM ? <>Best message: <strong>{bM.value}</strong> ({bM.purchases} sales, {eur(bM.cpa)} a sale).</> : null}
         {T.untagged_with_spend ? <> <strong className="bad">{T.untagged_with_spend} posts with spend are not tagged yet</strong> (they show as “(untagged)”).</> : null}
+        {T.unsourced_with_spend ? <> {T.unsourced_with_spend} posts with spend have no source recorded.</> : null}
       </p>
 
-      {(["angle", "visual_type", "message", "hook_type", "narrator", "format", "length", "page"] as const).map((dim, i) => (<details className="more" key={dim} open={i < 2}>
-          <summary>{LABEL[dim]}<span className="hint">{dim === "message" ? "top 20 by sales" : "click a value to see only those posts"}</span></summary>
+      {DIMS.map((dim, i) => (<details className="more" key={dim} open={i < 2}>
+          <summary>{LABEL[dim]}<span className="hint">{dim === "message" ? "top 20 by sales" : dim === "source" ? `swiped from ${famName}, another competitor, carried forward from our own ad, or new` : dim === "source_root" ? "an iteration counts for what its body came from" : dim === "source_page" ? "swiped ads only; share of sales is within them" : (FILTERS as readonly string[]).includes(dim) ? "click a value to see only those posts" : ""}</span></summary>
           <div className="scroll-x"><table>
             <thead><tr><th>{LABEL[dim]}</th><th className="num">Posts</th><th className="num">Tested</th><th className="num">Winners</th><th className="num">Hit rate</th><th className="num">Spend</th><th className="num">Sales</th><th className="num">Share of sales</th><th className="num">€ a sale</th><th className="num">ROAS</th><th>Top winners</th></tr></thead>
             <tbody>{(splits[dim] || []).slice(0, dim === "message" ? 20 : 50).map((r: any) => (<tr key={r.value}>
@@ -83,6 +89,30 @@ export default async function Winners({ searchParams }: {
           </table></div>
         </details>))}
 
+      {MAIN_FAMILY && <details className="more">
+        <summary>{famName} swipes<span className="hint">{src.used.length} of their ads adapted · {src.unused_not_adapted.length ? `longest-running not adapted yet below` : "none left in the library"}</span></summary>
+        <p className="muted" style={{ fontSize: 13 }}>Adapted already: do not adapt these again (no near-variants). Our results are per post, all time.</p>
+        <div className="scroll-x"><table>
+          <thead><tr><th>Their ad</th><th>Page</th><th className="num">Days live</th><th>Our ads from it</th><th className="num">Spend</th><th className="num">Sales</th></tr></thead>
+          <tbody>{src.used.map((u: any) => (<tr key={u.source_ad_id}>
+              <td><a href={`https://www.facebook.com/ads/library/?id=${u.source_ad_id}`} target="_blank" rel="noreferrer">{u.source_ad_id}</a></td>
+              <td>{u.page || "–"}</td><td className="num">{u.days_live ?? "–"}</td>
+              <td className="muted" style={{ fontSize: 12, maxWidth: 360 }}>{u.ours.map((o: any) => `${o.ours}${o.winner ? " ★" : ""}`).join(", ")}</td>
+              <td className="num">{eur(u.ours.reduce((n: number, o: any) => n + (o.spend || 0), 0), 0)}</td>
+              <td className="num"><strong>{u.ours.reduce((n: number, o: any) => n + (o.purchases || 0), 0)}</strong></td>
+            </tr>))}</tbody>
+        </table></div>
+        <p className="muted" style={{ fontSize: 13, marginTop: 14 }}>Not adapted yet, longest-running first (ads telling the same story as one we used are left out). {src.library.in_scope} of their ads in the swipe library.</p>
+        <div className="scroll-x"><table>
+          <thead><tr><th>Their ad</th><th>Page</th><th className="num">Days live</th><th>Format</th><th>Opening</th></tr></thead>
+          <tbody>{src.unused_not_adapted.map((u: any) => (<tr key={u.source_ad_id}>
+              <td><a href={`https://www.facebook.com/ads/library/?id=${u.source_ad_id}`} target="_blank" rel="noreferrer">{u.source_ad_id}</a></td>
+              <td>{u.page}</td><td className="num">{u.days_live ?? "–"}</td><td>{u.format || "–"}</td>
+              <td className="muted" style={{ fontSize: 12, maxWidth: 480 }}>{u.opening}</td>
+            </tr>))}</tbody>
+        </table></div>
+      </details>}
+
       <div className="page-head" style={{ marginTop: 28 }}>
         <h1 style={{ fontSize: 24 }}>Winning posts ({winners.length})</h1>
         <span className="sub">Most sales first. Images come fresh from Meta.</span>
@@ -93,7 +123,7 @@ export default async function Winners({ searchParams }: {
             <div style={{ fontWeight: 600, marginTop: 8, wordBreak: "break-word" }}>{c.name}</div>
             <div className="muted" style={{ fontSize: 12 }}>{c.page} · {c.format} · {c.length.replace(/ \(.*\)$/, "")} · {c.status === "ACTIVE" ? "running" : "off"} · {shortDay(c.first_day)}–{shortDay(c.last_day)} ({c.days_with_spend} days)</div>
             <div style={{ display: "flex", gap: 4, flexWrap: "wrap", margin: "6px 0" }}>
-              {(["angle", "visual_type", "message", "hook_type"] as const).map((k) => c[k] ? <Link key={k} href={qs({ [k]: c[k] })} className="pill" style={{ fontSize: 11 }} title={`${LABEL[k]}: ${help(k, c[k])}`}>{c[k]}</Link> : null)}
+              {(["angle", "visual_type", "message", "hook_type", "source"] as const).map((k) => c[k] ? <Link key={k} href={qs({ [k]: c[k] })} className="pill" style={{ fontSize: 11 }} title={`${LABEL[k]}: ${help(k, c[k])}`}>{c[k]}</Link> : null)}
             </div>
             <div style={{ fontSize: 13 }}><strong>{c.purchases} sales</strong> · {eur(c.cpa)} a sale · ROAS {num(c.roas)} · {eur(c.spend, 0)} spent</div>
             {c.headline && <div style={{ fontSize: 13, marginTop: 4 }}>„{c.headline}“</div>}

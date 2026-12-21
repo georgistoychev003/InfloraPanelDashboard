@@ -230,6 +230,26 @@ export async function stagingCheck(tool, input = {}, ctx) {
     }
     return { allow: true, reason: 'not a publishing call' };
 }
+export function draftTagPatches(drafts, ads) {
+    const out = [];
+    for (const d of drafts) {
+        if (d.review?.decision !== 'approve' || !['approved', 'staged'].includes(d.status))
+            continue;
+        const want = Object.fromEntries(Object.entries({ ...(d.tags || {}), ...(d.lineage || {}) }).filter(([, v]) => v != null && v !== ''));
+        if (!Object.keys(want).length)
+            continue;
+        const byCreative = new Map();
+        for (const a of draftAds(d, ads))
+            if (a.creative_id && !byCreative.has(String(a.creative_id)))
+                byCreative.set(String(a.creative_id), a);
+        for (const [cid, row] of byCreative) {
+            const patch = Object.fromEntries(Object.entries(want).filter(([k]) => row[k] == null || row[k] === ''));
+            if (Object.keys(patch).length)
+                out.push({ creative_id: cid, draft: d.id, patch });
+        }
+    }
+    return out;
+}
 export function draftAds(d, ads) {
     const cids = new Set(arr(d.staged?.creative_ids).map(String));
     const ids = new Set(arr(d.staged?.ad_ids).map(String));
