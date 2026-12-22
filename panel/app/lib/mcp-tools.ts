@@ -790,7 +790,7 @@ export const TOOLS: Tool[] = [
         inputSchema: obj({
             id: str("Draft id"),
             seen_by: { type: "array", items: { type: "string" }, description: "Who read the copy and watched the video, e.g. the token names of the founders who saw it" },
-            note: str("The operator's words, e.g. 'seen on Georgi's laptop'"),
+            note: str("The operator's words, e.g. 'seen on my co-founder's laptop'"),
         }, ["id", "seen_by", "note"]),
         annotations: { destructiveHint: false },
         async run(a, who) {
