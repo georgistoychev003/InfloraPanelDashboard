@@ -13,6 +13,7 @@ const ITEMS: {
     { href: "/economics", label: "Economics", exec: true },
     { href: "/winners", label: "Winners", exec: true },
     { href: "/tests", label: "Tests", exec: true },
+    { href: "/leaderboard", label: "Leaderboard", exec: true },
     { href: "/review", label: "Review", exec: true },
     { href: "/map", label: "Ad map", exec: true },
 ];
