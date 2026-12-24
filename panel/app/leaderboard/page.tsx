@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { safeSelect, eur, num } from "../lib/data";
 import { creativeResults } from "../../lib/shared/winners.mjs";
-import { approvers, displayName } from "../lib/drafts";
+import { approvers, displayName, APPROVALS_SINCE } from "../lib/drafts";
 export const dynamic = "force-dynamic";
 const BE_ROAS = 2.12;
 type SP = Promise<{
     r?: string;
 }>;
-const RANGES: Record<string, string> = { week: "This week", last: "Last week", month: "This month", all: "All time" };
+const RANGES: Record<string, string> = { week: "This week", last: "Last week", all: "All weeks" };
 const sofiaDay = (d: Date) => d.toLocaleDateString("sv-SE", { timeZone: "Europe/Sofia" });
 const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 864e5).toISOString().slice(0, 10);
 const monday = (day: string) => addDays(day, -((new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7));
@@ -26,10 +26,10 @@ type Row = {
     winners: number;
     best: any;
 };
-function board(ads: any[], metrics: any[], people: string[], from: string | null, to: string | null): Row[] {
+function board(ads: any[], metrics: any[], people: string[], maker: Map<string, string>, from: string | null, to: string | null): Row[] {
     const cs: any[] = (creativeResults as any)({ ads, metrics, from, to, product: null });
     return people.map((key) => {
-        const mine = cs.filter((c) => c.made_by === key && (c.spend || 0) > 0);
+        const mine = cs.filter((c) => c.creative_id && maker.get(String(c.creative_id)) === key && (c.spend || 0) > 0);
         const best = [...mine].sort((a, b) => profitOf(b) - profitOf(a))[0];
         return {
             key, best: best && best.purchases > 0 ? best : null, posts: mine.length,
@@ -43,41 +43,45 @@ export default async function Leaderboard({ searchParams }: {
     searchParams: SP;
 }) {
     const sp = await searchParams;
-    const rk = sp.r && RANGES[sp.r] ? sp.r : "week";
     const today = sofiaDay(new Date()), thisMon = monday(today);
-    const [from, to] = rk === "week" ? [thisMon, null] : rk === "last" ? [addDays(thisMon, -7), addDays(thisMon, -1)] : rk === "month" ? [`${today.slice(0, 7)}-01`, null] : [null, null];
-    const [ads, metrics] = await Promise.all([safeSelect("ads"), safeSelect("metrics_daily")]);
+    const START = sofiaDay(new Date(APPROVALS_SINCE));
+    const ranges = Object.entries(RANGES).filter(([k]) => k !== "last" || addDays(thisMon, -1) >= START);
+    const rk = sp.r && ranges.some(([k]) => k === sp.r) ? sp.r : "week";
+    const later = (d: string) => (d > START ? d : START);
+    const [from, to] = rk === "week" ? [later(thisMon), null] : rk === "last" ? [later(addDays(thisMon, -7)), addDays(thisMon, -1)] : [START, null];
+    const [ads, metrics, drafts] = await Promise.all([safeSelect("ads"), safeSelect("metrics_daily"), safeSelect("ad_drafts")]);
     const people = approvers();
-    const rows = board(ads, metrics, people, from, to);
+    const maker = new Map<string, string>();
+    for (const d of drafts)
+        for (const cid of d.staged?.creative_ids || [])
+            maker.set(String(cid), d.made_by || d.created_by);
+    const rows = board(ads, metrics, people, maker, from, to);
     const [lead, next] = rows;
     const gap = lead && next ? lead.profit - next.profit : 0;
     const MIN_ROAS_SPEND = 30;
     const roasKing = rows.filter((r) => r.spend >= MIN_ROAS_SPEND).sort((a, b) => b.revenue / b.spend - a.revenue / a.spend)[0];
-    const madeIds = new Set(ads.filter((a: any) => a.made_by).map((a: any) => String(a.id)));
-    const firstDay = metrics.filter((m: any) => madeIds.has(String(m.ad_id)) && Number(m.spend) > 0).map((m: any) => m.date).sort()[0];
     const weeks: {
         mon: string;
         rows: Row[];
     }[] = [];
-    if (firstDay)
-        for (let w = monday(firstDay); w <= thisMon; w = addDays(w, 7))
-            weeks.unshift({ mon: w, rows: board(ads, metrics, people, w, addDays(w, 6)) });
+    for (let w = monday(START); w <= thisMon; w = addDays(w, 7))
+        weeks.unshift({ mon: w, rows: board(ads, metrics, people, maker, later(w), addDays(w, 6)) });
     const finished = weeks.filter((w) => w.mon < thisMon);
     const wins = Object.fromEntries(people.map((p) => [p, finished.filter((w) => w.rows[0]?.key === p && w.rows[0].profit > (w.rows[1]?.profit ?? -Infinity)).length]));
     return (<main className="page">
       <div className="page-head">
         <h1>Leaderboard</h1>
-        <span className="sub">Who made the company more money with their ads. Score = profit your ads made after their own ad spend (Meta sales ÷ break-even ROAS {num(BE_ROAS)}, minus spend). A new race every Monday.</span>
+        <span className="sub">Who made the company more money with their ads. Score = profit your ads made after their own ad spend (Meta sales ÷ break-even ROAS {num(BE_ROAS)}, minus spend). A new race every Monday. Only ads approved on the panel count, from {shortDay(START)}.</span>
       </div>
       <p style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "0 0 12px" }}>
-        {Object.entries(RANGES).map(([k, v]) => <Link key={k} href={k === "week" ? "/leaderboard" : `/leaderboard?r=${k}`} className="pill" style={k === rk ? { fontWeight: 700, outline: "2px solid currentColor" } : undefined}>{v}</Link>)}
+        {ranges.map(([k, v]) => <Link key={k} href={k === "week" ? "/leaderboard" : `/leaderboard?r=${k}`} className="pill" style={k === rk ? { fontWeight: 700, outline: "2px solid currentColor" } : undefined}>{v}</Link>)}
         <span className="muted" style={{ alignSelf: "center", marginLeft: 8 }}>Weeks won: {people.map((p) => `${displayName(p)} ${wins[p]}`).join(" · ")}</span>
       </p>
 
       <p className="say" style={{ fontSize: 17 }}>
         {!lead || (lead.spend === 0 && (!next || next.spend === 0)) ? <>No spend yet {from ? `since ${shortDay(from)}` : ""}. The race is open.</>
             : gap < 1 ? <>Dead heat. Next sale takes the lead.</>
-                : <><strong>{displayName(lead.key)}</strong> leads by <strong className="good">{eur(gap, 0)}</strong> {RANGES[rk].toLowerCase()}.</>}
+                : <><strong>{displayName(lead.key)}</strong> leads by <strong className="good">{eur(gap, 0)}</strong> {rk === "all" ? `since ${shortDay(START)}` : RANGES[rk].toLowerCase()}.</>}
         {roasKing && rows.filter((r) => r.spend >= MIN_ROAS_SPEND).length > 1 ? <> Best ROAS: <strong>{displayName(roasKing.key)}</strong> ({num(roasKing.revenue / roasKing.spend)}).</> : null}
       </p>
 
@@ -116,7 +120,7 @@ export default async function Leaderboard({ searchParams }: {
               </tr>);
         })}</tbody>
         </table></div>
-        <p className="muted" style={{ fontSize: 12.5 }}>Meta-reported sales, so it can differ a little from Shopify. Every ad counts for the person who made it (set on /review), zombie and scaling copies included. Ads with no maker recorded are left out.</p>
+        <p className="muted" style={{ fontSize: 12.5 }}>Meta-reported sales, so it can differ a little from Shopify. Only ads approved on /review count: each post an approved draft became, credited to the draft’s maker, zombie and scaling copies included. Older ads and ads that skipped the review are left out.</p>
       </details>
     </main>);
 }
