@@ -14,7 +14,7 @@ import { boxStock, pendingBoxes } from "../../lib/shared/boxes.mjs";
 import { evaluate as evaluateGates } from "../../lib/shared/gates.mjs";
 import { TAXONOMY, FREE_FIELDS, DIMENSIONS, cleanTags, autoTags, cleanSource, FAMILIES, MAIN_FAMILY, familyLabel } from "../../lib/shared/creative-tags.mjs";
 import { sourcesReport } from "../../lib/shared/sources.mjs";
-import { personKey, peopleList } from "../../lib/shared/people.mjs";
+import { personKey, peopleList, makersFromDrafts, makerOf as creditOf, SHARED } from "../../lib/shared/people.mjs";
 const makerOf = (v: unknown) => (personKey as (x: unknown) => string | null)(v);
 const MADE_BY = () => ({ type: "string", description: `Who made the ad (copy, image, video): ${(peopleList as any)().map((p: any) => `${p.key} (${p.name})`).join(", ")}` });
 const adLibraryIdOf = (v: unknown) => ((cleanSource as any)({ source_ad_id: v }).patch.source_ad_id as string | undefined);
@@ -227,12 +227,14 @@ export const TOOLS: Tool[] = [
         async run(a) {
             const to = a.to || today();
             const from = a.from || new Date(Date.parse(`${to}T12:00:00Z`) - 6 * 864e5).toISOString().slice(0, 10);
-            const [metrics, ads] = await Promise.all([safeSelect("metrics_daily"), safeSelect("ads")]);
+            const [metrics, ads, drafts] = await Promise.all([safeSelect("metrics_daily"), safeSelect("ads"), safeSelect("ad_drafts")]);
             const cat = new Map(ads.map((x: any) => [String(x.id), x]));
             const level = a.level || "ad", winRoas = Number(a.winner_roas ?? 2.12);
+            const makers = (makersFromDrafts as any)(drafts);
             const keyFor = (ad: any, m: any) => level === "ad" ? String(m.ad_id) : level === "adset" ? String(m.adset_id || ad.adset_id || "?")
                 : level === "campaign" ? String(m.campaign_id || ad.campaign_id || "?")
-                    : String((level === "page" ? ad.page_name : level === "length" ? autoTags(ad).length : ad[level]) || "(none)");
+                    : level === "made_by" ? (creditOf as any)(makers, ad.creative_id)
+                        : String((level === "page" ? ad.page_name : level === "length" ? autoTags(ad).length : ad[level]) || "(none)");
             const groups = new Map<string, any>();
             for (const m of metrics) {
                 if (m.date < from || m.date > to)
@@ -355,7 +357,7 @@ export const TOOLS: Tool[] = [
             dims: { type: "array", items: { type: "string", enum: [...DIMENSIONS] }, description: "Splits to return (default angle, visual_type, message, hook_type, source). source = competitor family / other competitor / our own iteration / original; source_root = what an iteration traces back to; source_page = the competitor page" },
             angle: str("Only creatives with this angle"), message: str("Only this message slug"), visual_type: str("Only this visual type"),
             hook_type: str("Only this hook type"), format: str("Only 'video' or 'image'"), page: str("Only this page name"),
-            made_by: str("Only ads this person made (person key or name)"),
+            made_by: str("Only ads this person made (person key or name), or 'both' for ads that were not approved on the panel (everything before 2026-12-21). Same rule as the Leaderboard"),
             source: str(`Only creatives from this source: ${Object.values(FAMILIES).map((f: any) => `'${f.label}'`).join(", ")}${Object.keys(FAMILIES).length ? ", " : ""}'other competitor', 'our own iteration' or 'original'`),
             winners_only: { type: "boolean", description: "List only winners in `creatives` (default true)" },
             top: int("How many creatives to list (default 15, max 100)"),
@@ -365,10 +367,10 @@ export const TOOLS: Tool[] = [
             explain: { type: "boolean", description: "Also return the tag definitions" },
         }), annotations: RO,
         async run(a) {
-            const [ads, metrics] = await Promise.all([safeSelect("ads"), safeSelect("metrics_daily")]);
-            const lib: any = (library as any)({ ads, metrics, from: a.from || null, to: a.to || null, product: a.product || "probiotic", winRoas: Number(a.winner_roas ?? 2.12), minTest: Number(a.min_test ?? 5), dims: a.dims?.length ? a.dims : ["angle", "visual_type", "message", "hook_type", "source"] });
+            const [ads, metrics, drafts] = await Promise.all([safeSelect("ads"), safeSelect("metrics_daily"), safeSelect("ad_drafts")]);
+            const lib: any = (library as any)({ ads, metrics, drafts, from: a.from || null, to: a.to || null, product: a.product || "probiotic", winRoas: Number(a.winner_roas ?? 2.12), minTest: Number(a.min_test ?? 5), dims: a.dims?.length ? a.dims : ["angle", "visual_type", "message", "hook_type", "source"] });
             if (a.made_by)
-                a.made_by = makerOf(a.made_by) || a.made_by;
+                a.made_by = String(a.made_by).trim().toLowerCase() === SHARED ? SHARED : makerOf(a.made_by) || a.made_by;
             const filters = ["angle", "message", "visual_type", "hook_type", "format", "page", "source", "made_by"].filter((k) => a[k]);
             let list = lib.creatives.filter((c: any) => filters.every((k) => String(c[k] || "") === String(a[k])));
             const splits = filters.length ? Object.fromEntries(Object.keys(lib.splits).map((d) => [d, splitBy(list, d)])) : lib.splits;
@@ -465,7 +467,7 @@ export const TOOLS: Tool[] = [
         }), annotations: RO,
         async run(a) {
             const [ads, metrics, swipes, drafts] = await Promise.all([safeSelect("ads"), safeSelect("metrics_daily"), safeSelect("swipes"), safeSelect("ad_drafts")]);
-            const creatives = (creativeResults as any)({ ads, metrics, from: a.from || null, product: a.product || "probiotic" });
+            const creatives = (creativeResults as any)({ ads, metrics, drafts, from: a.from || null, product: a.product || "probiotic" });
             const sid = a.source_ad_id ? (adLibraryIdOf(a.source_ad_id) || String(a.source_ad_id)) : null;
             const fam = a.family === "all" ? null : a.family || (a.page ? null : MAIN_FAMILY);
             need(!fam || (FAMILIES as any)[fam], `unknown family '${a.family}'; known: ${Object.keys(FAMILIES).join(", ")}, all`);

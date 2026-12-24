@@ -3,7 +3,8 @@ import { safeSelect, eur, num, pct } from "../lib/data";
 import { library, split as splitBy } from "../../lib/shared/winners.mjs";
 import { TAXONOMY, MAIN_FAMILY, familyLabel } from "../../lib/shared/creative-tags.mjs";
 import { sourcesReport } from "../../lib/shared/sources.mjs";
-import { approvers, displayName } from "../lib/drafts";
+import { approvers, displayName, APPROVALS_SINCE } from "../lib/drafts";
+import { SHARED } from "../../lib/shared/people.mjs";
 export const dynamic = "force-dynamic";
 type SP = Promise<{
     r?: string;
@@ -30,7 +31,7 @@ export default async function Winners({ searchParams }: {
     const rk = sp.r && RANGES[sp.r] ? sp.r : "all";
     const from = RANGES[rk].days ? sofiaDay(new Date(Date.now() - (RANGES[rk].days! - 1) * 864e5)) : null;
     const [ads, metrics, swipes, drafts] = await Promise.all([safeSelect("ads"), safeSelect("metrics_daily"), safeSelect("swipes"), safeSelect("ad_drafts")]);
-    const lib: any = (library as any)({ ads, metrics, from, dims: [...DIMS] });
+    const lib: any = (library as any)({ ads, metrics, drafts, from, dims: [...DIMS] });
     const src: any = (sourcesReport as any)({ creatives: lib.creatives, swipes, drafts, family: MAIN_FAMILY, limit: 15 });
     const famName = familyLabel(MAIN_FAMILY) || "Competitor";
     const active = FILTERS.filter((k) => sp[k]);
@@ -62,8 +63,9 @@ export default async function Winners({ searchParams }: {
         {active.map((k) => <Link key={k} href={qs({ [k]: null })} className="pill" title="Remove filter">{LABEL[k]}: {k === "made_by" ? displayName(sp[k]!) : sp[k]} ✕</Link>)}
         <span className="muted" style={{ alignSelf: "center", marginLeft: 8 }}>Made by:</span>
         <Link href={qs({ made_by: null })} className="pill" style={!sp.made_by ? { fontWeight: 700, outline: "2px solid currentColor" } : undefined}>Everyone</Link>
-        {approvers().map((p) => <Link key={p} href={qs({ made_by: p })} className="pill" style={sp.made_by === p ? { fontWeight: 700, outline: "2px solid currentColor" } : undefined}>{displayName(p)}</Link>)}
+        {[...approvers(), SHARED].map((p) => <Link key={p} href={qs({ made_by: p })} className="pill" style={sp.made_by === p ? { fontWeight: 700, outline: "2px solid currentColor" } : undefined}>{displayName(p)}</Link>)}
       </p>
+      <p className="muted" style={{ fontSize: 12.5, margin: "-4px 0 12px" }}>Made by follows the Leaderboard: an ad counts for a person only if it was approved on the panel (from {shortDay(sofiaDay(new Date(APPROVALS_SINCE)))}), zombie and scaling copies included. Older ads, and any that skipped the review, count as Both.</p>
 
       <section className="headline">
         <div className="hl"><div className="hl-label">Posts tested</div><div className="hl-value">{active.length ? pool.filter((c: any) => c.tested).length : T.tested}</div><div className="hl-note">€5+ spent{from ? ` since ${shortDay(from)}` : ""}</div></div>
@@ -126,7 +128,7 @@ export default async function Winners({ searchParams }: {
         {winners.slice(0, 60).map((c: any) => (<div className="card" key={c.creative_id || c.name} style={{ padding: 10 }}>
             {c.creative_id && <img src={`/api/exec/ad-image/${c.creative_id}?s=360`} alt={c.visual_note || c.name} loading="lazy" style={{ width: "100%", aspectRatio: "1 / 1", objectFit: "cover", borderRadius: 6, background: "#eee" }}/>}
             <div style={{ fontWeight: 600, marginTop: 8, wordBreak: "break-word" }}>{c.name}</div>
-            <div className="muted" style={{ fontSize: 12 }}>{c.made_by ? `by ${displayName(c.made_by)} · ` : ""}{c.page} · {c.format} · {c.length.replace(/ \(.*\)$/, "")} · {c.status === "ACTIVE" ? "running" : "off"} · {shortDay(c.first_day)}–{shortDay(c.last_day)} ({c.days_with_spend} days)</div>
+            <div className="muted" style={{ fontSize: 12 }}>{c.made_by && c.made_by !== SHARED ? `by ${displayName(c.made_by)} · ` : ""}{c.page} · {c.format} · {c.length.replace(/ \(.*\)$/, "")} · {c.status === "ACTIVE" ? "running" : "off"} · {shortDay(c.first_day)}–{shortDay(c.last_day)} ({c.days_with_spend} days)</div>
             <div style={{ display: "flex", gap: 4, flexWrap: "wrap", margin: "6px 0" }}>
               {(["angle", "visual_type", "message", "hook_type", "source"] as const).map((k) => c[k] ? <Link key={k} href={qs({ [k]: c[k] })} className="pill" style={{ fontSize: 11 }} title={`${LABEL[k]}: ${help(k, c[k])}`}>{c[k]}</Link> : null)}
             </div>

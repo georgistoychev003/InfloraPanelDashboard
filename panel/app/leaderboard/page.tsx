@@ -2,6 +2,7 @@ import Link from "next/link";
 import { safeSelect, eur, num } from "../lib/data";
 import { creativeResults } from "../../lib/shared/winners.mjs";
 import { approvers, displayName, APPROVALS_SINCE } from "../lib/drafts";
+import { makersFromDrafts } from "../../lib/shared/people.mjs";
 export const dynamic = "force-dynamic";
 const BE_ROAS = 2.12;
 type SP = Promise<{
@@ -51,11 +52,8 @@ export default async function Leaderboard({ searchParams }: {
     const [from, to] = rk === "week" ? [later(thisMon), null] : rk === "last" ? [later(addDays(thisMon, -7)), addDays(thisMon, -1)] : [START, null];
     const [ads, metrics, drafts] = await Promise.all([safeSelect("ads"), safeSelect("metrics_daily"), safeSelect("ad_drafts")]);
     const people = approvers();
-    const maker = new Map<string, string>();
+    const maker: Map<string, string> = (makersFromDrafts as any)(drafts);
     const counted = drafts.filter((d: any) => !/chrevna-flora/i.test(String(d.link_url || "")));
-    for (const d of counted)
-        for (const cid of d.staged?.creative_ids || [])
-            maker.set(String(cid), d.made_by || d.created_by);
     const rows = board(ads, metrics, people, maker, from, to);
     const inRange = (iso?: string) => { if (!iso)
         return false; const d = sofiaDay(new Date(iso)); return d >= (from || START) && (!to || d <= to); };

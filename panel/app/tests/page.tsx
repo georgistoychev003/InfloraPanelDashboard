@@ -85,7 +85,7 @@ export default async function Tests({ searchParams }: {
       </span>}>
         <table><thead><tr><th>Made by</th><th className="num">Ads</th><th className="num">Waiting</th><th className="num">Live</th><th className="num">Spend</th><th className="num">Sales</th><th className="num">€/sale</th></tr></thead>
           <tbody>{perPerson.map((r) => <tr key={r.p}><td><Link href={`/tests?by=${encodeURIComponent(r.p)}`}>{displayName(r.p)}</Link></td><td className="num">{r.ads}</td><td className="num">{r.waiting}</td><td className="num">{r.live}</td><td className="num">{eur(r.spend, 0)}</td><td className="num">{r.sales}</td><td className="num">{r.sales ? eur(r.spend / r.sales) : "–"}</td></tr>)}</tbody></table>
-        <p className="muted text-xs mt-2">Ads that went through Review (since {when(APPROVALS_SINCE)}). All ads, older ones included: Winners, “Made by”.{by ? ` Showing only ${displayName(by)}'s ads below.` : ""}</p>
+        <p className="muted text-xs mt-2">Ads that went through Review (since {when(APPROVALS_SINCE)}). Winners “Made by” uses the same rule; older ads count as Both.{by ? ` Showing only ${displayName(by)}'s ads below.` : ""}</p>
       </Card>
 
       {unreviewed.length > 0 && (<Card title="Ads that went live without an approved draft">

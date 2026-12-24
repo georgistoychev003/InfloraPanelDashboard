@@ -1,7 +1,9 @@
 import { autoTags, DIMENSIONS, TAG_FIELDS, FAMILIES } from './creative-tags.mjs';
+import { makersFromDrafts, makerOf } from './people.mjs';
 const r2 = (x) => (x == null || !Number.isFinite(x) ? null : Math.round(x * 100) / 100);
 const stripCopy = (name) => String(name || '').replace(/^([A-Z]{1,3} \| )+/, '').replace(/ - Copy$/i, '');
-export function creativeResults({ ads = [], metrics = [], from = null, to = null, product = 'probiotic', winRoas = 2.12, minTest = 5 } = {}) {
+export function creativeResults({ ads = [], metrics = [], drafts = null, from = null, to = null, product = 'probiotic', winRoas = 2.12, minTest = 5 } = {}) {
+    const makers = drafts ? makersFromDrafts(drafts) : null;
     const byAd = new Map(ads.map((a) => [String(a.id), a]));
     const C = new Map();
     const get = (ad) => {
@@ -64,7 +66,7 @@ export function creativeResults({ ads = [], metrics = [], from = null, to = null
             narrator: rep.narrator || null, visual_note: rep.visual_note || null,
             source: sourceOf(rep), source_root: rootOf(rep), source_kind: rep.source_kind || null, source_ad_id: rep.source_ad_id || null,
             source_page: rep.source_page || null, source_family: rep.source_family || null, source_days: rep.source_days ?? null, own_parent: rep.own_parent || null,
-            made_by: rep.made_by || c.ads.find((a) => a.made_by)?.made_by || null,
+            made_by: makers ? makerOf(makers, c.creative_id) : null,
             headline: rep.headline || null, text: rep.primary_text || null, post_id: rep.post_id || null, created: rep.created_time || null,
             spend: r2(c.spend), impressions: c.impressions, link_clicks: c.link_clicks, lpv: c.lpv, atc: c.atc, ic: c.ic,
             purchases: c.purchases, revenue: r2(c.revenue), roas: r2(roas), cpa: r2(c.purchases ? c.spend / c.purchases : null),
