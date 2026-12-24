@@ -56,6 +56,12 @@ export default async function Leaderboard({ searchParams }: {
         for (const cid of d.staged?.creative_ids || [])
             maker.set(String(cid), d.made_by || d.created_by);
     const rows = board(ads, metrics, people, maker, from, to);
+    const inRange = (iso?: string) => { if (!iso)
+        return false; const d = sofiaDay(new Date(iso)); return d >= (from || START) && (!to || d <= to); };
+    const made = Object.fromEntries(people.map((p) => {
+        const mine = drafts.filter((d: any) => (d.made_by || d.created_by) === p && d.status !== "withdrawn" && inRange(d.created_at));
+        return [p, { made: mine.length, live: mine.filter((d: any) => d.staged?.creative_ids?.length).length }];
+    }));
     const [lead, next] = rows;
     const gap = lead && next ? lead.profit - next.profit : 0;
     const MIN_ROAS_SPEND = 30;
@@ -89,7 +95,7 @@ export default async function Leaderboard({ searchParams }: {
         {rows.map((r, i) => (<div className="card" key={r.key} style={i === 0 && gap >= 1 ? { outline: "2px solid var(--accent)" } : undefined}>
             <div style={{ fontSize: 18, fontWeight: 600 }}>{i === 0 && gap >= 1 ? "🏆 " : ""}{displayName(r.key)}</div>
             <div style={{ fontSize: 40, fontWeight: 700, fontFamily: "var(--font-serif), Georgia, serif", margin: "4px 0" }} className={r.profit < 0 ? "bad" : undefined}>{eur(r.profit, 0)}</div>
-            <div className="muted" style={{ fontSize: 13 }}>profit made after ad spend</div>
+            <div className="muted" style={{ fontSize: 13 }}>profit made after ad spend · <strong style={{ color: "var(--ink)" }}>{made[r.key]?.made ?? 0}</strong> ads made, {made[r.key]?.live ?? 0} live</div>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 8, marginTop: 14, fontSize: 13 }}>
               <div><div className="muted">ROAS</div><strong>{r.spend ? num(r.revenue / r.spend) : "–"}</strong></div>
               <div><div className="muted">Sales</div><strong>{r.sales}</strong></div>
