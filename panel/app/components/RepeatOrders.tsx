@@ -20,6 +20,7 @@ type Item = {
     };
     check: Record<string, any> | null;
     open: boolean;
+    missed?: boolean;
 };
 const sofia = (iso: string | null | undefined, withTime = true) => iso
     ? new Date(iso).toLocaleString("bg-BG", { timeZone: "Europe/Sofia", day: "numeric", month: "short", ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}) })
@@ -92,7 +93,7 @@ export function RepeatOrders({ orders, checks }: {
                   <td className="nowrap">{sofia(i.order.created_at)}</td>
                   <td>{i.reason.text}</td>
                   <td className={i.stage.tone}>{i.stage.text}</td>
-                  <td>{i.check?.outcome ? <>{OUTCOME[i.check.outcome]}<span className="sub"> · {sofia(i.check.at)}</span>{i.check.note ? <div className="sub">{i.check.note}</div> : null}</> : <span className="warn">Never checked</span>}</td>
+                  <td>{i.check?.outcome ? <>{OUTCOME[i.check.outcome]}<span className="sub"> · {sofia(i.check.at)}</span>{i.check.note ? <div className="sub">{i.check.note}</div> : null}</> : <span className="warn">{i.stage.stoppable ? "Never checked" : "Left the warehouse before anyone checked"}</span>}</td>
                   <td>
                     <form action={recordCheck}>
                       <input type="hidden" name="id" value={i.order.id}/>

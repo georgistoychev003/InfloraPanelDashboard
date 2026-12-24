@@ -1,5 +1,6 @@
 const EARLY = new Set(['Information received', 'Awaiting pickup']);
 const DAY = 864e5;
+const REORDER_DAYS = 7;
 const ts = (s) => (s ? Date.parse(String(s).replace(' ', 'T')) : NaN);
 function groupByPerson(orders) {
     const parent = new Map();
@@ -89,8 +90,14 @@ export function findRepeats(orders, checks = []) {
             if (i === 0 || o.payment !== 'cod' || o.cancelled_at)
                 return;
             const previous = sorted.slice(0, i).reverse();
+            const p = previous[0];
+            if (p.delivery_status === 'delivered' && !previous.some((x) => x.delivery_status === 'returned' || x.refused)
+                && (Date.parse(o.created_at) - ts(p.courier_at)) / DAY >= REORDER_DAYS)
+                return;
             const check = byCheck.get(String(o.id)) || null;
-            out.push({ order: o, previous, reason: reasonFor(o, previous), stage: parcelStage(o), check, open: !check?.outcome || check.outcome === 'no_answer' });
+            const stage = parcelStage(o);
+            const undecided = !check?.outcome || check.outcome === 'no_answer';
+            out.push({ order: o, previous, reason: reasonFor(o, previous), stage, check, open: undecided && !!stage.stoppable, missed: undecided && !stage.stoppable });
         });
     }
     return out.sort((a, b) => String(b.order.created_at).localeCompare(String(a.order.created_at)));
