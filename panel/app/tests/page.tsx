@@ -7,13 +7,26 @@ import { board, unreviewedAds } from "../../lib/shared/approvals.mjs";
 export const dynamic = "force-dynamic";
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleDateString("en-GB", { timeZone: "Europe/Sofia", day: "numeric", month: "short" }) : "–");
 const STAGE: Record<string, string> = { draft: "draft", in_review: "in review", changes_requested: "changes asked", rejected: "rejected", approved: "approved", staged: "staged", live: "live", off: "off", withdrawn: "withdrawn" };
+const STAGE_ORDER: Record<string, number> = { live: 0, staged: 1, approved: 2, in_review: 3, changes_requested: 4, draft: 5, off: 6, rejected: 7 };
+const stageRank = (s: string) => STAGE_ORDER[s] ?? 5;
+const visibleDrafts = (t: any) => t.drafts.filter((d: any) => d.stage !== "withdrawn");
+const liveCount = (t: any) => visibleDrafts(t).filter((d: any) => d.stage === "live").length;
 function TestCard({ t }: {
     t: any;
 }) {
     const r = t.results;
-    const drafts = t.drafts.filter((d: any) => d.stage !== "withdrawn");
-    return (<Card title={t.id ? `${t.id} · ${t.title}` : t.title} right={t.id ? <span className="pill">{t.status}{t.verdict ? ` · ${t.verdict}` : ""}</span> : undefined}>
-      <div id={t.id || "none"} style={{ scrollMarginTop: 80 }}/>
+    const drafts = [...visibleDrafts(t)].sort((a: any, b: any) => stageRank(a.stage) - stageRank(b.stage));
+    const on = drafts.filter((d: any) => d.stage === "live").length, off = drafts.filter((d: any) => d.stage === "off").length;
+    return (<details className="more" id={t.id || "none"} style={{ scrollMarginTop: 80 }}>
+      <summary>
+        <span>{t.id ? `${t.id} · ${t.title}` : t.title}</span>
+        {t.id && <span className="pill">{t.status}{t.verdict ? ` · ${t.verdict}` : ""}</span>}
+        <span className="hint">
+          {drafts.length} ad{drafts.length === 1 ? "" : "s"} · {on} live{off ? ` · ${off} off` : ""}
+          {r ? ` · ${eur(r.spend, 0)} spent · ${r.purchases} sales · ROAS ${num(r.roas)}` : ""}
+        </span>
+      </summary>
+      <div className="body">
       {t.id && (<dl className="kv mb-3">
           <dt>Hypothesis</dt><dd>{t.hypothesis}</dd>
           {t.angle && <><dt>Angle</dt><dd>{t.angle}{t.variable ? ` · changes: ${t.variable}` : ""}</dd></>}
@@ -42,7 +55,8 @@ function TestCard({ t }: {
               </tr>))}</tbody>
           </table>
         </div>) : <Empty>No ads in this test yet.</Empty>}
-    </Card>);
+      </div>
+    </details>);
 }
 export default async function Tests({ searchParams }: {
     searchParams: Promise<{
@@ -65,7 +79,8 @@ export default async function Tests({ searchParams }: {
         return { p, ads: mine.length, waiting: mine.filter((d: any) => ["in_review", "approved"].includes(d.stage)).length, live: mine.filter((d: any) => d.stage === "live").length, spend, sales };
     });
     const list = by ? full.map((t) => ({ ...t, drafts: t.drafts.filter((d: any) => maker(d) === by) })).filter((t) => t.drafts.length) : full;
-    const open = list.filter((t) => t.status !== "decided"), decided = list.filter((t) => t.status === "decided");
+    const open = list.filter((t) => t.status !== "decided").sort((a, b) => Number(liveCount(b) > 0) - Number(liveCount(a) > 0));
+    const decided = list.filter((t) => t.status === "decided");
     const all = list.flatMap((t) => t.drafts);
     const unreviewed: any[] = (unreviewedAds as any)({ drafts, ads, since: APPROVALS_SINCE });
     const waiting = all.filter((d) => d.stage === "in_review").length, toStage = all.filter((d) => d.stage === "approved").length, live = all.filter((d) => d.stage === "live").length;
@@ -95,11 +110,11 @@ export default async function Tests({ searchParams }: {
         </Card>)}
 
       {!open.length && <Card><Empty>No open tests. Ask either Claude to open one (test_create) with a hypothesis and the ads for it.</Empty></Card>}
-      {open.map((t) => <TestCard key={t.id || "none"} t={t}/>)}
+      <div className="space-y-3">{open.map((t) => <TestCard key={t.id || "none"} t={t}/>)}</div>
 
       {decided.length > 0 && (<details className="card">
           <summary className="font-semibold">Decided tests ({decided.length})</summary>
-          <div className="mt-3 space-y-4">{decided.map((t) => <TestCard key={t.id} t={t}/>)}</div>
+          <div className="mt-3 space-y-3">{decided.map((t) => <TestCard key={t.id} t={t}/>)}</div>
         </details>)}
 
       {(batches.length > 0 || pending.length > 0) && (<details className="card">
