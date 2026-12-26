@@ -34,6 +34,14 @@ export async function pages(): Promise<{
     for (const a of ads)
         if (a.page_id && a.page_name)
             m.set(String(a.page_id), a.page_name);
+    for (const k of await safeSelect("knowledge")) {
+        if (k.status !== "active" || !Array.isArray(k.tags) || !k.tags.includes("ad-page"))
+            continue;
+        const t = k.tags.find((x: unknown) => String(x).startsWith("page_id:"));
+        const id = t ? String(t).slice(8).trim() : "";
+        if (/^\d+$/.test(id) && !m.has(id) && String(k.title || "").trim())
+            m.set(id, String(k.title).trim());
+    }
     return [...m].map(([id, name]) => ({ id, name }));
 }
 export async function resolvePage(p: string) {
