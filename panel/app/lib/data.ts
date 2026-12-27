@@ -22,6 +22,8 @@ export async function safeSelect(table: string, opts: Record<string, unknown> = 
         return [];
     }
 }
+export const META_TZ = process.env.META_ACCOUNT_TZ || "America/Los_Angeles";
+export const metaDay = (d: Date = new Date()) => d.toLocaleDateString("sv-SE", { timeZone: META_TZ });
 export const eur = (x: number | null | undefined, d = 2) => x == null || Number.isNaN(x) ? "–" : `${x.toFixed(d).replace(".", ",")} €`;
 export const num = (x: number | null | undefined, d = 2) => x == null || Number.isNaN(x) ? "–" : x.toFixed(d).replace(".", ",");
 export const pct = (x: number | null | undefined, d = 0) => x == null || Number.isNaN(x) ? "–" : `${(x * 100).toFixed(d).replace(".", ",")}%`;

@@ -201,6 +201,10 @@ async function graphAll(url) {
     return out;
 }
 export const metaToken = (env) => env.META_ADS_TOKEN || null;
+const tzOffsetH = (tz, d) => {
+    const t = new Date(`${d}T12:00:00Z`);
+    return (Date.parse(`${t.toLocaleString('sv-SE', { timeZone: tz }).replace(' ', 'T')}Z`) - t.getTime()) / 36e5;
+};
 export async function syncMeta({ env, db, days = 14, account, dry = false, log = () => { } }) {
     const token = metaToken(env);
     const ACCOUNT = account || env.META_AD_ACCOUNT_ID;
@@ -212,7 +216,7 @@ export async function syncMeta({ env, db, days = 14, account, dry = false, log =
     const q = (extra) => new URLSearchParams({ access_token: token, level: 'account', time_increment: '1', time_range: range, limit: '500', ...extra });
     const [daily, hourly, acc] = await Promise.all([
         graphAll(`${GRAPH}/act_${ACCOUNT}/insights?${q({ fields: 'spend,impressions,inline_link_clicks,actions,action_values,account_currency' })}`),
-        graphAll(`${GRAPH}/act_${ACCOUNT}/insights?${q({ fields: 'spend,impressions,inline_link_clicks', breakdowns: 'hourly_stats_aggregated_by_audience_time_zone' })}`),
+        graphAll(`${GRAPH}/act_${ACCOUNT}/insights?${q({ fields: 'spend,impressions,inline_link_clicks', breakdowns: 'hourly_stats_aggregated_by_advertiser_time_zone' })}`),
         fetch(`${GRAPH}/act_${ACCOUNT}?fields=timezone_name&access_token=${token}`).then((r) => r.json()),
     ]);
     if (acc.error)
@@ -225,10 +229,17 @@ export async function syncMeta({ env, db, days = 14, account, dry = false, log =
         lpv: act(d.actions, 'landing_page_view'), atc: act(d.actions, 'omni_add_to_cart'), ic: act(d.actions, 'omni_initiated_checkout'),
         purchases: act(d.actions, 'omni_purchase'), purchase_value: act(d.action_values, 'omni_purchase'), synced_at: now,
     }));
-    const hourRows = hourly.map((h) => ({
-        account_id: ACCOUNT, date: h.date_start, hour: Number.parseInt(String(h.hourly_stats_aggregated_by_audience_time_zone), 10),
-        spend: n(h.spend), impressions: n(h.impressions), link_clicks: n(h.inline_link_clicks), synced_at: now,
-    })).filter((r) => Number.isInteger(r.hour));
+    const accTz = acc.timezone_name || 'America/Los_Angeles', viewTz = env.PANEL_TZ || 'Europe/Sofia';
+    const hourRows = hourly.map((h) => {
+        const ah = Number.parseInt(String(h.hourly_stats_aggregated_by_advertiser_time_zone), 10);
+        const off = ((tzOffsetH(viewTz, h.date_start) - tzOffsetH(accTz, h.date_start)) % 24 + 24) % 24;
+        return {
+            account_id: ACCOUNT, date: h.date_start, hour: Number.isInteger(ah) ? (ah + off) % 24 : NaN,
+            spend: n(h.spend), impressions: n(h.impressions), link_clicks: n(h.inline_link_clicks), synced_at: now,
+        };
+    }).filter((r) => Number.isInteger(r.hour));
+    if (daily.some((d) => n(d.spend) > 0) && !hourRows.length)
+        log('meta: WARNING hourly breakdown came back empty');
     if (!dry) {
         if (dayRows.length)
             await db.upsert('ad_account_daily', dayRows, 'account_id,date');

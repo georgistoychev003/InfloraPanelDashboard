@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { safeSelect, eur, num, pct } from "../lib/data";
+import { safeSelect, eur, num, pct, metaDay } from "../lib/data";
 import { library, split as splitBy } from "../../lib/shared/winners.mjs";
 import { TAXONOMY, MAIN_FAMILY, familyLabel } from "../../lib/shared/creative-tags.mjs";
 import { sourcesReport } from "../../lib/shared/sources.mjs";
@@ -29,7 +29,7 @@ export default async function Winners({ searchParams }: {
 }) {
     const sp = await searchParams;
     const rk = sp.r && RANGES[sp.r] ? sp.r : "all";
-    const from = RANGES[rk].days ? sofiaDay(new Date(Date.now() - (RANGES[rk].days! - 1) * 864e5)) : null;
+    const from = RANGES[rk].days ? metaDay(new Date(Date.now() - (RANGES[rk].days! - 1) * 864e5)) : null;
     const [ads, metrics, swipes, drafts] = await Promise.all([safeSelect("ads"), safeSelect("metrics_daily"), safeSelect("swipes"), safeSelect("ad_drafts")]);
     const lib: any = (library as any)({ ads, metrics, drafts, from, dims: [...DIMS] });
     const src: any = (sourcesReport as any)({ creatives: lib.creatives, swipes, drafts, family: MAIN_FAMILY, limit: 15 });

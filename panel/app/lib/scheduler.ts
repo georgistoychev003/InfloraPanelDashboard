@@ -30,7 +30,7 @@ export function startScheduler() {
     if (g.__inflSched)
         return;
     g.__inflSched = true;
-    const hours = (process.env.SYNC_HOURS || "8,13,20").split(",").map((h) => Number(h.trim())).filter((h) => h >= 0 && h < 24);
+    const hours = (process.env.SYNC_HOURS || "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23").split(",").map((h) => Number(h.trim())).filter((h) => h >= 0 && h < 24);
     const raw = Number(process.env.STOCK_SYNC_MINUTES ?? 30);
     const every = Number.isFinite(raw) && raw > 0 ? Math.max(5, raw) : 0;
     const [from, to] = (process.env.STOCK_SYNC_WINDOW || "7-23").split("-").map(Number);

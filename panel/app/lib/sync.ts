@@ -36,7 +36,7 @@ export type SyncStatus = {
     steps: Step[];
 };
 const STATUS = () => path.join(DATA_DIR, "sync_status.json");
-export const SYNC_HOURS = (process.env.SYNC_HOURS || "8,13,20").split(",").map((h) => Number(h.trim())).filter((h) => h >= 0 && h < 24);
+export const SYNC_HOURS = (process.env.SYNC_HOURS || "0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23").split(",").map((h) => Number(h.trim())).filter((h) => h >= 0 && h < 24);
 export const syncConfig = () => ({
     stock: !!(process.env.MYSHOPIFY_DOMAIN_BG && process.env.SHOPIFY_CLIENT_ID_BG && process.env.SHOPIFY_CLIENT_SECRET_BG),
     meta: !!(metaToken(process.env) && process.env.META_AD_ACCOUNT_ID),

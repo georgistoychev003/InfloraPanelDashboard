@@ -28,9 +28,9 @@ export const DATA_TABLES = [
 const TABLE_GUIDE: Record<string, string> = {
     orders: "Shopify orders since 2026-10-20 (server sync every 30 min). id = Shopify gid, name '#1010xx', created_at, total/subtotal/shipping/discounts (EUR), jars, tier, payment ('cod'|'card'), financial_status, fulfillment_status, cancelled_at, utm_source/campaign/content, delivery_status (delivered|in_transit|returned|not_booked|cancelled), refused, courier_last, courier_at, paid_at. Also holds customer contact fields (email, phone, ship_*): personal data, never copy into knowledge; pass `fields` to leave them out.",
     inventory_snapshots: "Warehouse stock counts from eushipments: sku, avail_qty, taken_at.",
-    ad_account_daily: "Meta ad account per day (server sync 8/13/20 Sofia): date, spend, impressions, link_clicks, lpv, atc, ic, purchases, purchase_value.",
+    ad_account_daily: "Meta ad account per day (server sync every hour): date, spend, impressions, link_clicks, lpv, atc, ic, purchases, purchase_value.",
     ad_account_hourly: "Meta ad account per hour: date, hour (account time zone), spend, impressions, link_clicks.",
-    ads: "Meta ad catalog, one row per ad (server Meta sync 8/13/20 Sofia): id, name, code (name prefix: ns2, as5, v3...), status, effective_status, adset_name, adset_daily_budget, campaign_name, page_name, format (VIDEO|SHARE), primary_text, headline, link_url, thumbnail_url (expires), post_id, creative_id, created_time. angle and notes are free columns for hand tags (rows_update); the sync never overwrites them. Use ad_performance for results.",
+    ads: "Meta ad catalog, one row per ad (server Meta sync every hour): id, name, code (name prefix: ns2, as5, v3...), status, effective_status, adset_name, adset_daily_budget, campaign_name, page_name, format (VIDEO|SHARE), primary_text, headline, link_url, thumbnail_url (expires), post_id, creative_id, created_time. angle and notes are free columns for hand tags (rows_update); the sync never overwrites them. Use ad_performance for results.",
     metrics_daily: "Meta per ad per day (server Meta sync, last 7 days refreshed each run; key ad_id+date): spend, impressions, cpm, link_clicks, ctr_link, cpc_link, lpv, atc, ic, purchases, revenue, roas, hook_rate, hold_rate, experiment_id, adset_id, campaign_id.",
     experiments: "One row per ad tested: id 'EXP-0001', batch_id, angle_id, hypothesis, test_variable, variables {format, hook_type, desire, avatar, length_s, offer_shown, source_brand...}, meta_ad_id, status, verdict (KILL|ITERATE|SCALE|HOLD|UNTESTED), cause, learning.",
     batches: "One row per ad batch / ad set: id, theme, adset_name, campaign_role (testing|zombie|second-chance|scale), gates {spend_cap, no_purchase_stop, kill, scale, window_days}, daily_budget, status.",
@@ -122,6 +122,7 @@ async function reuseWarnings(d: any): Promise<string[]> {
 function need(ok: unknown, msg: string): asserts ok { if (!ok)
     throw new Error(msg); }
 const today = () => new Date().toISOString().slice(0, 10);
+const metaToday = () => new Date().toLocaleDateString("sv-SE", { timeZone: process.env.META_ACCOUNT_TZ || "America/Los_Angeles" });
 const clampLimit = (n: unknown, d = 100, max = 2000) => Math.min(Math.max(Number(n) || d, 1), max);
 async function audit(who: string, action: string, target: string, detail: Record<string, unknown>) {
     try {
@@ -225,7 +226,7 @@ export const TOOLS: Tool[] = [
             with_text: { type: "boolean", description: "Include the full primary text (instead of a 160-character snippet) and the thumbnail URL" },
         }), annotations: RO,
         async run(a) {
-            const to = a.to || today();
+            const to = a.to || metaToday();
             const from = a.from || new Date(Date.parse(`${to}T12:00:00Z`) - 6 * 864e5).toISOString().slice(0, 10);
             const [metrics, ads, drafts] = await Promise.all([safeSelect("metrics_daily"), safeSelect("ads"), safeSelect("ad_drafts")]);
             const cat = new Map(ads.map((x: any) => [String(x.id), x]));

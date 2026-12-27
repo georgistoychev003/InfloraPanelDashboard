@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Empty } from "../components/ui";
-import { safeSelect, eur, num } from "../lib/data";
+import { safeSelect, eur, num, metaDay } from "../lib/data";
 import { APPROVALS_SINCE, approvers, displayName } from "../lib/drafts";
 import { board, unreviewedAds } from "../../lib/shared/approvals.mjs";
 import { adsManager, totals } from "../../lib/shared/ads-manager.mjs";
@@ -20,7 +20,6 @@ type SP = Promise<{
     sort?: string;
     dir?: string;
 }>;
-const sofiaDay = (d: Date) => d.toLocaleDateString("sv-SE", { timeZone: "Europe/Sofia" });
 const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
 const RANGES: Record<string, {
     label: string;
@@ -102,8 +101,8 @@ export default async function Tests({ searchParams }: {
     const by = sp.by && people.includes(sp.by) ? sp.by : null;
     const q = (sp.q || "").trim().toLowerCase();
     const R = RANGES[rk], now = Date.now();
-    const to = R.back == null ? null : sofiaDay(new Date(now - (R.end || 0) * 864e5));
-    const from = R.back == null ? null : sofiaDay(new Date(now - R.back * 864e5));
+    const to = R.back == null ? null : metaDay(new Date(now - (R.end || 0) * 864e5));
+    const from = R.back == null ? null : metaDay(new Date(now - R.back * 864e5));
     const [tests, drafts, ads, metrics] = await Promise.all([safeSelect("tests"), safeSelect("ad_drafts"), safeSelect("ads"), safeSelect("metrics_daily")]);
     const model: any = (adsManager as any)({ ads, metrics, tests, drafts, from, to });
     const full: any[] = (board as any)({ tests: [...tests].sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at))), drafts, ads, metrics });
@@ -164,7 +163,7 @@ export default async function Tests({ searchParams }: {
       <div className="am-head">
         <div>
           <h1>Tests</h1>
-          <p className="muted text-sm">Like Ads Manager, read-only. Click a campaign to see its ad sets, an ad set to see its ads and its test. Rule checks read lifetime numbers.</p>
+          <p className="muted text-sm">Like Ads Manager, read-only. Click a campaign to see its ad sets, an ad set to see its ads and its test. Rule checks read lifetime numbers. Days are Facebook's (Los Angeles time, a day starts 10:00 in Bulgaria), the same days Ads Manager shows.</p>
         </div>
         <details className="am-drop">
           <summary>📅 {R.label}{from ? <span className="muted"> · {from === to ? shortDay(from) : `${shortDay(from)} – ${shortDay(to!)}`}</span> : null}</summary>
