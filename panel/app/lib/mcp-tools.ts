@@ -20,6 +20,7 @@ const MADE_BY = () => ({ type: "string", description: `Who made the ad (copy, im
 const adLibraryIdOf = (v: unknown) => ((cleanSource as any)({ source_ad_id: v }).patch.source_ad_id as string | undefined);
 import { library, creativeResults, split as splitBy } from "../../lib/shared/winners.mjs";
 import { board, unreviewedAds, isCleared, contentHash, nextId, copyWarnings, HOUSE_RULES, TEST_STATUSES, VERDICTS, DRAFT_STATUSES } from "../../lib/shared/approvals.mjs";
+import { taskPatch, withDoneAt, sortTasks, isOpen, isOverdue, STATUSES as TASK_STATUSES, AREAS as TASK_AREAS } from "../../lib/shared/tasks.mjs";
 import { APPROVALS_SINCE, approvers, createDraft, fetchMedia, getDraft, mediaPath, pages, resolvePage, saveMedia, textList, withNames, writeDraft } from "./drafts";
 export const DATA_TABLES = [
     "orders", "inventory_snapshots", "ad_account_daily", "ad_account_hourly", "metrics_daily", "experiments",
@@ -43,6 +44,7 @@ const TABLE_GUIDE: Record<string, string> = {
     box_ledger: "Shipping boxes (eushipments does not track them): kind count (resets the total) | receipt (adds), small, large, supplier. Write with boxes_record.",
     knowledge: "Shared notes both Claudes write (learnings, decisions, SOPs, competitor moves, post-mortems, research). Read with knowledge_search.",
     audit_log: "Every write through the MCP and the panel: actor, action, target, detail.",
+    tasks: "The founders' task list (/tasks page): id (number), title, note, owner (person key or null = anyone), area, status (todo|doing|done|dropped), due (YYYY-MM-DD), created_by, done_at. Read with tasks_list; write with task_upsert.",
     tests: "The test board: id 'T-001', title, hypothesis, angle, variable, why, kill_rule, scale_rule, rules {kill_spend, kill_cpa, win_purchases, win_roas}, budget_per_day, adset_plan, status (planned|live|decided), verdict, learning, created_by. Write with test_create / test_update; read with tests_list.",
     ad_drafts: "Ads before and after approval: id 'D-0001', test_id, name, created_by, page_id/page_name, format, primary_texts[], headlines[], descriptions[], link_url, media[] {kind, file, sha256, bytes}, tags, source, notes, status (draft|in_review|changes_requested|rejected|approved|staged|withdrawn), review {by, at, decision, note, content_hash}, reviews[] (history), staged {by, at, creative_ids, ad_ids}, verdict, learning. Write with draft_submit / draft_update; approval happens only on the panel /review page.",
 };
@@ -70,7 +72,7 @@ async function addMedia(draftId: string, items: any[]) {
 }
 const SAFE_ORDER = ["id", "name", "created_at", "total", "jars", "tier", "payment", "financial_status", "fulfillment_status", "delivery_status", "refused", "courier_last", "courier_at", "paid_at", "ship_city"];
 const safeOrder = (o: any) => o && Object.fromEntries(SAFE_ORDER.map((f) => [f, o[f] ?? null]));
-const READ_TABLES = new Set<string>([...DATA_TABLES, "knowledge", "audit_log", "tests", "ad_drafts"]);
+const READ_TABLES = new Set<string>([...DATA_TABLES, "knowledge", "audit_log", "tests", "ad_drafts", "tasks"]);
 const WRITE_TABLES = new Set<string>([...DATA_TABLES, "knowledge"]);
 const OVERWRITTEN_BY_SYNC: Record<string, string> = {
     orders: "the server's Shopify sync", inventory_snapshots: "the server's stock sync",
@@ -1094,6 +1096,54 @@ export const TOOLS: Tool[] = [
                 }], "id");
             await audit(who, "repeat_check_record", "order_checks", { id: a.id, name: order.name, outcome: a.outcome });
             return { ok: true, order: order.name, outcome: a.outcome };
+        },
+    },
+    {
+        name: "tasks_list",
+        description: "The founders' task list, as on the /tasks page: open tasks first (doing, then to do, by due date), each with id, title, note, owner, area, status, due, overdue. Read it when someone asks what is on the list or what to do next.",
+        inputSchema: obj({
+            status: str("open (default: to do + doing), done, all", { enum: ["open", "done", "all"] }),
+            owner: str("Only tasks for this person key (tasks for anyone are included)"),
+        }), annotations: RO,
+        async run(a) {
+            const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Sofia" });
+            const st = a.status || "open";
+            const rows = (sortTasks(await safeSelect("tasks")) as any[])
+                .filter((t) => (st === "all" ? t.status !== "dropped" : st === "done" ? t.status === "done" : isOpen(t)))
+                .filter((t) => !a.owner || !t.owner || t.owner === a.owner)
+                .map((t) => ({ id: t.id, title: t.title, note: t.note ?? null, owner: t.owner ?? null, area: t.area ?? null, status: t.status, due: t.due ?? null, overdue: isOverdue(t, today), done_at: t.done_at ?? null }));
+            return { status: st, count: rows.length, tasks: rows };
+        },
+    },
+    {
+        name: "task_upsert",
+        description: `Add a task to the founders' list (no id) or change one (id + only the fields to change). status: ${TASK_STATUSES.join(" | ")} (dropped = removed from the list; nothing is deleted). area: ${TASK_AREAS.join(", ")}. Only add or tick a task when a person asked for it or the work is really done. Logged.`,
+        inputSchema: obj({
+            id: int("Task id to change; leave out to add a new task"),
+            title: str("Short task, max 200 chars"),
+            note: str("Details, links, next step (max 2000)"),
+            owner: str(`Person key (${(peopleList as any)().map((p: any) => p.key).join(", ") || "none set"}), or '' for anyone`),
+            area: str("Area", { enum: [...TASK_AREAS, ""] }),
+            status: str("Status", { enum: TASK_STATUSES }),
+            due: str("Due day YYYY-MM-DD, or '' to clear"),
+        }),
+        annotations: { destructiveHint: false },
+        async run(a, who) {
+            const now = new Date().toISOString();
+            const { id, ...fields } = a;
+            if (id == null) {
+                const row: Record<string, unknown> = { ...taskPatch(fields, { creating: true }), created_by: `mcp:${who}`, updated_at: now };
+                const [saved] = await db.insert("tasks", row);
+                await audit(who, "task_add", "tasks", { id: saved?.id, title: row.title });
+                return { ok: true, added: saved };
+            }
+            const [prev] = await db.select("tasks", { eq: { id } });
+            need(prev, `no task ${id}`);
+            const patch: Record<string, unknown> = withDoneAt(prev, taskPatch(fields));
+            need(Object.keys(patch).length, "nothing to change");
+            const [saved] = await db.update("tasks", { id }, { ...patch, updated_at: now });
+            await audit(who, "task_update", "tasks", { id, fields: Object.keys(patch), status: patch.status });
+            return { ok: true, task: saved };
         },
     },
     {
