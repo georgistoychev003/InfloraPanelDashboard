@@ -12,13 +12,13 @@ export function TestCard({ t }: {
 }) {
     const r = t.results;
     const drafts = [...visibleDrafts(t)].sort((a: any, b: any) => stageRank(a.stage) - stageRank(b.stage));
-    const on = drafts.filter((d: any) => d.stage === "live").length, off = drafts.filter((d: any) => d.stage === "off").length;
+    const sets: any[] = t.adsets || [];
     return (<details className="more" id={t.id || "none"} style={{ scrollMarginTop: 80 }}>
       <summary>
         <span>{t.id ? `${t.id} · ${t.title}` : t.title}</span>
         {t.id && <span className="pill">{t.status}{t.verdict ? ` · ${t.verdict}` : ""}</span>}
         <span className="hint">
-          {drafts.length} ad{drafts.length === 1 ? "" : "s"} · {on} live{off ? ` · ${off} off` : ""}
+          {t.meta_ads ? `${t.meta_ads} ad${t.meta_ads === 1 ? "" : "s"} in Meta · ${t.meta_ads_on} on · ${sets.length} ad set${sets.length === 1 ? "" : "s"}` : `${drafts.length} draft${drafts.length === 1 ? "" : "s"}, nothing in Meta yet`}
           {r ? ` · ${eur(r.spend, 0)} spent · ${r.purchases} sales · ROAS ${num(r.roas)}` : ""}
         </span>
       </summary>
@@ -30,6 +30,8 @@ export function TestCard({ t }: {
             <dt>Kill</dt><dd>{t.kill_rule}</dd>
             <dt>Scale</dt><dd>{t.scale_rule}</dd>
             {(t.budget_per_day || t.adset_plan) && <><dt>Plan</dt><dd>{t.budget_per_day ? `${eur(t.budget_per_day, 0)}/day` : ""}{t.adset_plan ? ` · ${t.adset_plan}` : ""}</dd></>}
+            {sets.length > 0 && <><dt>Ad sets</dt><dd>{sets.map((s: any, i: number) => <span key={s.id}>{i ? " · " : ""}<Link href={`/tests?tab=ads&s=${s.id}`}>{s.name}</Link> <span className="muted">({s.on}/{s.ads} on)</span></span>)}</dd></>}
+            {t.status_saved && t.status_saved !== t.status && <><dt>Status</dt><dd className="muted">{t.status} in Meta (saved as {t.status_saved})</dd></>}
             <dt>Opened</dt><dd>{displayName(t.created_by || "")} · {when(t.created_at)}</dd>
             {r && <><dt>So far</dt><dd>{eur(r.spend, 0)} spent · {r.purchases} sales · ROAS {num(r.roas)} · {r.cpa ? `${eur(r.cpa)} a sale` : "no sale yet"}</dd></>}
             {t.learning && <><dt>Learning</dt><dd><b>{t.learning}</b></dd></>}
@@ -43,7 +45,7 @@ export function TestCard({ t }: {
                   <td><span className={`pill stage-${d.stage}`}>{STAGE[d.stage] || d.stage}</span></td>
                   <td>{displayName(d.made_by || d.created_by || "")}{d.made_by && d.made_by !== d.created_by ? <div className="muted text-xs">sent by {displayName(d.created_by)}</div> : null}</td>
                   <td>{d.review?.decision === "approve" ? `${displayName(d.review.by)} · ${when(d.review.at)}` : d.review ? <span className="muted">{d.review.decision === "changes" ? "changes asked" : "rejected"} by {displayName(d.review.by)}</span> : "–"}</td>
-                  <td>{d.ads.length ? `${d.ads.length} ad${d.ads.length > 1 ? "s" : ""}, ${d.ads.filter((a: any) => a.effective_status === "ACTIVE").length} on` : "–"}</td>
+                  <td>{d.ads.length ? <>{`${d.ads.length} ad${d.ads.length > 1 ? "s" : ""}, ${d.ads.filter((a: any) => a.effective_status === "ACTIVE").length} on`}<div className="muted text-xs">{[...new Set(d.ads.map((a: any) => a.adset_name))].join(" · ")}</div></> : "–"}</td>
                   <td className="num">{d.results ? eur(d.results.spend, 0) : "–"}</td>
                   <td className="num">{d.results ? d.results.purchases : "–"}</td>
                   <td className="num">{d.results ? num(d.results.roas) : "–"}</td>

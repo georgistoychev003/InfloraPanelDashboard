@@ -231,14 +231,14 @@ export async function stagingCheck(tool, input = {}, ctx) {
     return { allow: true, reason: 'not a publishing call' };
 }
 export function draftTagPatches(drafts, ads) {
-    const out = [];
+    const out = [], claimed = claimedCreatives(drafts, ads);
     for (const d of drafts) {
         if (d.review?.decision !== 'approve' || !['approved', 'staged'].includes(d.status))
             continue;
         const want = Object.fromEntries(Object.entries({ ...(d.tags || {}), ...(d.lineage || {}), made_by: d.made_by || d.created_by || null }).filter(([, v]) => v != null && v !== ''));
         if (!Object.keys(want).length)
             continue;
-        const cids = new Set(draftAds(d, ads).map((a) => a.creative_id).filter(Boolean).map(String));
+        const cids = new Set(draftAds(d, ads, claimed).map((a) => a.creative_id).filter(Boolean).map(String));
         for (const cid of cids) {
             const copies = ads.filter((a) => String(a.creative_id) === cid);
             const patch = Object.fromEntries(Object.entries(want).filter(([k]) => copies.every((r) => r[k] == null || r[k] === '')));
@@ -248,14 +248,34 @@ export function draftTagPatches(drafts, ads) {
     }
     return out;
 }
-export function draftAds(d, ads) {
+export function claimedCreatives(drafts, ads) {
+    const out = new Map();
+    for (const d of drafts) {
+        if (d.status === 'withdrawn')
+            continue;
+        for (const c of arr(d.staged?.creative_ids))
+            if (!out.has(String(c)))
+                out.set(String(c), d.id);
+        const ids = new Set(arr(d.staged?.ad_ids).map(String));
+        for (const a of ads)
+            if (ids.has(String(a.id)) && a.creative_id && !out.has(String(a.creative_id)))
+                out.set(String(a.creative_id), d.id);
+    }
+    return out;
+}
+export function draftAds(d, ads, claimed = null) {
     const cids = new Set(arr(d.staged?.creative_ids).map(String));
     const ids = new Set(arr(d.staged?.ad_ids).map(String));
     if (d.review?.decision === 'approve' && ['approved', 'staged'].includes(d.status)) {
         const texts = new Set(textsOf(d).primary), after = Date.parse(d.review.at) || 0;
-        for (const a of ads)
-            if (a.creative_id && texts.has(norm(a.primary_text)) && tms(a.created_time) >= after - 6e4)
-                cids.add(String(a.creative_id));
+        for (const a of ads) {
+            if (!a.creative_id || !texts.has(norm(a.primary_text)) || tms(a.created_time) < after - 6e4)
+                continue;
+            const owner = claimed?.get(String(a.creative_id));
+            if (owner && owner !== d.id)
+                continue;
+            cids.add(String(a.creative_id));
+        }
     }
     for (const a of ads)
         if (ids.has(String(a.id)) && a.creative_id)
@@ -301,21 +321,33 @@ const STAGE = (d, live) => {
         return live.some((a) => a.effective_status === 'ACTIVE') ? 'live' : live.length ? 'off' : 'staged';
     return d.status;
 };
+export const TEST_VIEW_STATUSES = ['planned', 'live', 'off', 'decided'];
+export function testStatus(t, metaAds) {
+    if (t.status === 'decided')
+        return 'decided';
+    if (metaAds.some((a) => a.effective_status === 'ACTIVE'))
+        return 'live';
+    return metaAds.length ? 'off' : 'planned';
+}
 export function board({ tests, drafts, ads, metrics }) {
+    const claimed = claimedCreatives(drafts, ads);
     const rows = drafts.map((d) => {
-        const linked = draftAds(d, ads);
+        const linked = draftAds(d, ads, claimed);
         const r = linked.length ? results(linked, metrics) : null;
         const test = tests.find((t) => t.id === d.test_id);
-        return { ...d, stage: STAGE(d, linked), cleared: isCleared(d), ads: linked.map((a) => ({ id: a.id, name: a.name, adset_name: a.adset_name, effective_status: a.effective_status, creative_id: a.creative_id })), results: r, hint: ruleHint(r, test?.rules) };
+        return { ...d, stage: STAGE(d, linked), cleared: isCleared(d), ads: linked.map((a) => ({ id: a.id, name: a.name, adset_id: a.adset_id, adset_name: a.adset_name, effective_status: a.effective_status, creative_id: a.creative_id })), results: r, hint: ruleHint(r, test?.rules) };
     });
     return tests.map((t) => {
-        const list = rows.filter((d) => d.test_id === t.id);
-        const all = list.flatMap((d) => d.ads);
-        return { ...t, drafts: list, results: all.length ? results(all, metrics) : null, counts: Object.fromEntries(['draft', 'in_review', 'changes_requested', 'rejected', 'approved', 'staged', 'live', 'off'].map((s) => [s, list.filter((d) => d.stage === s).length])) };
+        const list = rows.filter((d) => d.test_id === t.id && d.status !== 'withdrawn');
+        const all = [...new Map(list.flatMap((d) => d.ads).map((a) => [String(a.id), a])).values()];
+        const adsets = [...new Map(all.filter((a) => a.adset_id).map((a) => [String(a.adset_id), { id: String(a.adset_id), name: a.adset_name }])).values()]
+            .map((s) => ({ ...s, ads: all.filter((a) => String(a.adset_id) === s.id).length, on: all.filter((a) => String(a.adset_id) === s.id && a.effective_status === 'ACTIVE').length }));
+        return { ...t, status: testStatus(t, all), status_saved: t.status, meta_ads: all.length, meta_ads_on: all.filter((a) => a.effective_status === 'ACTIVE').length, adsets, drafts: rows.filter((d) => d.test_id === t.id), results: all.length ? results(all, metrics) : null, counts: Object.fromEntries(['draft', 'in_review', 'changes_requested', 'rejected', 'approved', 'staged', 'live', 'off'].map((s) => [s, list.filter((d) => d.stage === s).length])) };
     }).concat(rows.some((d) => !tests.find((t) => t.id === d.test_id)) ? [{ id: null, title: 'Not in a test', drafts: rows.filter((d) => !tests.find((t) => t.id === d.test_id)), results: null, counts: {} }] : []);
 }
 export function unreviewedAds({ drafts, ads, since }) {
-    const known = new Set(drafts.flatMap((d) => draftAds(d, ads).map((a) => String(a.creative_id))));
+    const claimed = claimedCreatives(drafts, ads);
+    const known = new Set(drafts.flatMap((d) => draftAds(d, ads, claimed).map((a) => String(a.creative_id))));
     const firstSeen = new Map();
     const ms = tms;
     for (const a of ads) {

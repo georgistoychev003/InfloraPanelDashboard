@@ -19,7 +19,7 @@ const makerOf = (v: unknown) => (personKey as (x: unknown) => string | null)(v);
 const MADE_BY = () => ({ type: "string", description: `Who made the ad (copy, image, video): ${(peopleList as any)().map((p: any) => `${p.key} (${p.name})`).join(", ")}` });
 const adLibraryIdOf = (v: unknown) => ((cleanSource as any)({ source_ad_id: v }).patch.source_ad_id as string | undefined);
 import { library, creativeResults, split as splitBy } from "../../lib/shared/winners.mjs";
-import { board, unreviewedAds, isCleared, contentHash, nextId, copyWarnings, HOUSE_RULES, TEST_STATUSES, VERDICTS, DRAFT_STATUSES } from "../../lib/shared/approvals.mjs";
+import { board, unreviewedAds, isCleared, contentHash, nextId, copyWarnings, HOUSE_RULES, TEST_STATUSES, TEST_VIEW_STATUSES, VERDICTS, DRAFT_STATUSES } from "../../lib/shared/approvals.mjs";
 import { taskPatch, withDoneAt, sortTasks, isOpen, isOverdue, STATUSES as TASK_STATUSES, AREAS as TASK_AREAS } from "../../lib/shared/tasks.mjs";
 import { APPROVALS_SINCE, approvers, createDraft, fetchMedia, getDraft, mediaPath, pages, resolvePage, saveMedia, textList, withNames, writeDraft } from "./drafts";
 export const DATA_TABLES = [
@@ -479,9 +479,9 @@ export const TOOLS: Tool[] = [
     },
     {
         name: "tests_list",
-        description: "The test board: every test (hypothesis, angle, kill/scale rule, verdict) with its ads and where each one is: draft → in_review → approved → staged → live/off, or changes_requested / rejected. For each ad: who made it, who approved it and when, the review notes, the Meta ads it became (zombie copies included) and its results (spend, sales, ROAS, cost per sale) with a hint against the kill/scale rule. Also lists `unreviewed_ads`: ads with a new post made since the approval flow went live that match no approved draft (should be empty).",
+        description: "The test board: every test (hypothesis, angle, kill/scale rule, verdict) with its ads and where each one is: draft → in_review → approved → staged → live/off, or changes_requested / rejected. For each ad: who made it, who approved it and when, the review notes, the Meta ads it became (zombie copies included) and its results (spend, sales, ROAS, cost per sale) with a hint against the kill/scale rule. Each test carries `status` read from Meta (status_saved = the stored one), `meta_ads` / `meta_ads_on` (each Meta ad counted once) and `adsets` (the Meta ad sets its ads sit in). Also lists `unreviewed_ads`: ads with a new post made since the approval flow went live that match no approved draft (should be empty).",
         inputSchema: obj({
-            status: str("Only tests with this status", { enum: [...TEST_STATUSES] }),
+            status: str("Only tests with this status, as Meta shows it: live = an ad of it is ACTIVE, off = in Meta but nothing on, planned = nothing in Meta yet, decided = verdict given", { enum: [...TEST_VIEW_STATUSES] }),
             test_id: str("Only this test"),
             made_by: str("Only ads this person made"),
             with_text: { type: "boolean", description: "Include each ad's full primary text (default: first 200 characters)" },
