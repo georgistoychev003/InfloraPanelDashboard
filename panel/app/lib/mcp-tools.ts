@@ -1130,7 +1130,7 @@ export const TOOLS: Tool[] = [
     },
     {
         name: "sync_now",
-        description: "Pull fresh data now, the same as the ↻ Refresh button: Shopify orders + eushipments courier and stock, and Meta (account spend + per-ad results + ad catalog) unless meta=false. Takes 20-60 s. If a run finished in the last 60 s, that run is returned instead. The server already syncs orders every 30 min (07-23 Sofia) and Meta at 8/13/20, so only call it when you need numbers fresher than last_sync.",
+        description: "Pull fresh data now, the same as the ↻ Refresh button: Shopify orders + eushipments courier and stock, and Meta (account spend + per-ad results + ad catalog) unless meta=false. Takes 20-60 s. If a run finished in the last 60 s, that run is returned instead. The server already syncs orders every 30 min (07-23 Sofia) and Meta every hour, so only call it when you need numbers fresher than last_sync.",
         inputSchema: obj({
             meta: { type: "boolean", description: "Also pull Meta (default true; Meta is rate-limited, use sparingly)" },
             meta_days: int("How many days back the Meta pulls reach (default 7, max 90). Only for a one-off backfill."),
