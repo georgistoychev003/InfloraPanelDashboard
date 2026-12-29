@@ -1,7 +1,7 @@
 const EUS_AVAILS = 'https://api1.inout.bg/api/v1/fulfilment/get-prod-avails';
 const EUS_HISTORY = 'https://api1.inout.bg/api/v1/fulfilment/orders-history';
 const GRAPH = 'https://graph.facebook.com/v21.0';
-async function shopifyClient(env) {
+export async function shopifyClient(env) {
     const domain = env.MYSHOPIFY_DOMAIN_BG, id = env.SHOPIFY_CLIENT_ID_BG, secret = env.SHOPIFY_CLIENT_SECRET_BG;
     if (!domain || !id || !secret)
         throw new Error('missing MYSHOPIFY_DOMAIN_BG / SHOPIFY_CLIENT_ID_BG / SHOPIFY_CLIENT_SECRET_BG');
@@ -53,7 +53,7 @@ export function classifyParcel(hist) {
         return 'other_final';
     return 'in_transit';
 }
-async function courierStatus(token, names) {
+export async function courierStatus(token, names) {
     const out = new Map();
     for (let i = 0; i < names.length; i += 100) {
         const r = await fetch(EUS_HISTORY, {

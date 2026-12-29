@@ -23,7 +23,7 @@ export function codMoney(orders, payouts = [], now = Date.now()) {
             continue;
         const pay = raw.awb ? byAwb.get(String(raw.awb)) : null;
         const o = pay
-            ? { ...raw, paid_on: pay.paid_on, paid_by: pay.source || 'courier', paid_at: raw.paid_at || `${pay.paid_on}T10:00:00Z` }
+            ? { ...raw, paid_on: pay.paid_on, paid_by: pay.source || 'courier', paid_at: `${pay.paid_on}T10:00:00Z` }
             : { ...raw, paid_on: raw.paid_at ? String(raw.paid_at).slice(0, 10) : null, paid_by: shopifyPaid(raw) ? 'shopify' : null };
         if (shopifyPaid(o) || pay)
             confirmed.push(o);
