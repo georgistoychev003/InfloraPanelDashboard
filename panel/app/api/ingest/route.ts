@@ -7,6 +7,7 @@ export const dynamic = "force-dynamic";
 const TABLES = new Set([
     "orders", "inventory_snapshots", "ad_account_daily", "ad_account_hourly", "metrics_daily", "experiments",
     "batches", "production_batches", "gate_proposals", "competitors", "swipes", "angles",
+    "cod_payouts",
 ]);
 const same = (a: string, b: string) => {
     const h = (x: string) => createHash("sha256").update(x).digest();

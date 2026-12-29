@@ -69,7 +69,8 @@ async function courierStatus(token, names) {
             if (out.has(name) && status === 'not_booked')
                 continue;
             const top = hist.length ? newest(hist) : null;
-            out.set(name, { status, last: top?.STATUS ?? null, at: top?.DATE ?? null });
+            out.set(name, { status, last: top?.STATUS ?? null, at: top?.DATE ?? null,
+                courier: row.lastMileCourier ?? null, awb: row.awb || row.trackingNumber || null });
         }
     }
     return out;
@@ -150,6 +151,8 @@ export async function syncStock({ env, db, since, sku, refs, dry = false, log = 
             r.refused = c?.status === 'returned';
             r.courier_last = c?.last ?? null;
             r.courier_at = c?.at ?? null;
+            r.courier = c?.courier ?? null;
+            r.awb = c?.awb ?? null;
             tally[r.delivery_status] = (tally[r.delivery_status] || 0) + 1;
         }
         const ref = rows.filter((r) => r.refused);

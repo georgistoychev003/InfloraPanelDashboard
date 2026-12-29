@@ -68,7 +68,7 @@ export default async function Profit({ searchParams }: {
     const sp = await searchParams;
     const exec = await isExec();
     const measured = sp.refusal !== "planning";
-    const [D, S, checks] = await Promise.all([loadDaily({ measured }), loadStock(), safeSelect("order_checks")]);
+    const [D, S, checks, payouts] = await Promise.all([loadDaily({ measured }), loadStock(), safeSelect("order_checks"), safeSelect("cod_payouts")]);
     const rows: Day[] = D.rows;
     const last = yesterday();
     const period: Period = (["day", "week", "month", "all"] as const).includes(sp.p as Period) ? (sp.p as Period) : "day";
@@ -127,7 +127,7 @@ export default async function Profit({ searchParams }: {
 
       {!inRange.length ? (<>
           <div className="card empty">No numbers for {R.label} yet.</div>
-          <CodMoney orders={S.orders}/>
+          <CodMoney orders={S.orders} payouts={payouts}/>
         </>) : (<>
           
           <section className="headline">
@@ -150,7 +150,7 @@ export default async function Profit({ searchParams }: {
             </p>)}
 
           
-          <CodMoney orders={S.orders}/>
+          <CodMoney orders={S.orders} payouts={payouts}/>
 
           {exec && chartRows.length > 1 && (<div className="card">
               <div className="sub" style={{ marginBottom: 8 }}>Profit per day{period === "day" || period === "week" ? " (the selected days are highlighted)" : ""}. Hover a bar for details.</div>

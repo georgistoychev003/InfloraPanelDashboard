@@ -27,7 +27,7 @@ export const DATA_TABLES = [
     "batches", "production_batches", "gate_proposals", "competitors", "swipes", "angles", "order_checks", "box_ledger", "ads",
 ] as const;
 const TABLE_GUIDE: Record<string, string> = {
-    orders: "Shopify orders since 2026-10-20 (server sync every 30 min). id = Shopify gid, name '#1010xx', created_at, total/subtotal/shipping/discounts (EUR), jars, tier, payment ('cod'|'card'), financial_status, fulfillment_status, cancelled_at, utm_source/campaign/content, delivery_status (delivered|in_transit|returned|not_booked|cancelled), refused, courier_last, courier_at, paid_at. Also holds customer contact fields (email, phone, ship_*): personal data, never copy into knowledge; pass `fields` to leave them out.",
+    orders: "Shopify orders since 2026-10-20 (server sync every 30 min). id = Shopify gid, name '#1010xx', created_at, total/subtotal/shipping/discounts (EUR), jars, tier, payment ('cod'|'card'), financial_status, fulfillment_status, cancelled_at, utm_source/campaign/content, delivery_status (delivered|in_transit|returned|not_booked|cancelled), refused, courier_last, courier_at, courier (Speedy|Econt|Pigeon), awb (waybill), paid_at (Shopify marked paid; Econt orders never are, see cod_payouts). Also holds customer contact fields (email, phone, ship_*): personal data, never copy into knowledge; pass `fields` to leave them out.",
     inventory_snapshots: "Warehouse stock counts from eushipments: sku, avail_qty, taken_at.",
     ad_account_daily: "Meta ad account per day (server sync every hour): date, spend, impressions, link_clicks, lpv, atc, ic, purchases, purchase_value.",
     ad_account_hourly: "Meta ad account per hour: date, hour (account time zone), spend, impressions, link_clicks.",
@@ -41,6 +41,7 @@ const TABLE_GUIDE: Record<string, string> = {
     swipes: "Competitor ads collected from the Ad Library: competitor_id, page_name, format, headline, primary_text, transcript, language, status, tags.",
     production_batches: "Our jar production runs: qty, label_version, status, expiry.",
     order_checks: "What the team decided about a flagged repeat cash-on-delivery order: id = order gid, outcome ok (ship) | cancel (duplicate) | no_answer, note, at. Write with repeat_check_record.",
+    cod_payouts: "Courier payouts that never reach Shopify: Econt pays our bank directly (from 01.12.2026). One row per waybill: awb, courier, eur, paid_on (day it reached the bank), source (econt-mail), read_at. Filled by tools/econt-payouts.mjs from Econt's payout emails; join to orders on awb. cod_money already uses it.",
     box_ledger: "Shipping boxes (eushipments does not track them): kind count (resets the total) | receipt (adds), small, large, supplier. Write with boxes_record.",
     knowledge: "Shared notes both Claudes write (learnings, decisions, SOPs, competitor moves, post-mortems, research). Read with knowledge_search.",
     audit_log: "Every write through the MCP and the panel: actor, action, target, detail.",
@@ -70,9 +71,9 @@ async function addMedia(draftId: string, items: any[]) {
     }
     return { saved, errors };
 }
-const SAFE_ORDER = ["id", "name", "created_at", "total", "jars", "tier", "payment", "financial_status", "fulfillment_status", "delivery_status", "refused", "courier_last", "courier_at", "paid_at", "ship_city"];
+const SAFE_ORDER = ["id", "name", "created_at", "total", "jars", "tier", "payment", "financial_status", "fulfillment_status", "delivery_status", "refused", "courier_last", "courier_at", "paid_at", "ship_city", "courier", "awb", "paid_on", "paid_by"];
 const safeOrder = (o: any) => o && Object.fromEntries(SAFE_ORDER.map((f) => [f, o[f] ?? null]));
-const READ_TABLES = new Set<string>([...DATA_TABLES, "knowledge", "audit_log", "tests", "ad_drafts", "tasks"]);
+const READ_TABLES = new Set<string>([...DATA_TABLES, "knowledge", "audit_log", "tests", "ad_drafts", "tasks", "cod_payouts"]);
 const WRITE_TABLES = new Set<string>([...DATA_TABLES, "knowledge"]);
 const OVERWRITTEN_BY_SYNC: Record<string, string> = {
     orders: "the server's Shopify sync", inventory_snapshots: "the server's stock sync",
@@ -865,12 +866,15 @@ export const TOOLS: Tool[] = [
     },
     {
         name: "cod_money",
-        description: "Cash-on-delivery money, as on the Profit page: confirmed (paid out by eushipments, and the last 7 days), picked up but not confirmed yet (with the late ones, 5+ days), still out with the courier (and at the office, and how much of it to expect at the measured pickup rate), and parcels that came back. Order lists carry order number, amount and courier status only, no customer data.",
+        description: "Cash-on-delivery money, as on the Profit page: confirmed (in the bank: eushipments payouts for Speedy/Pigeon, Econt's direct payouts; and the last 7 days), per courier (who pays, waiting now, median days from pickup to the bank), picked up but not confirmed yet (with the late ones, 5+ days), still out with the courier (and at the office, and how much of it to expect at the measured pickup rate), and parcels that came back. Order lists carry order number, amount and courier status only, no customer data.",
         inputSchema: obj({}), annotations: RO,
         async run() {
-            const m: any = codMoney(await safeSelect("orders", { order: "created_at.desc", limit: 5000 }));
+            const [orders, payouts] = await Promise.all([safeSelect("orders", { order: "created_at.desc", limit: 5000 }), safeSelect("cod_payouts")]);
+            const m: any = codMoney(orders, payouts);
             return {
                 confirmed: m.confirmed,
+                by_courier: m.byCourier,
+                econt_payouts: { rows: m.payouts.count, read_at: m.payouts.readAt, note: "Econt pays the bank directly and never marks Shopify paid; its payouts come from Econt's emails (tools/econt-payouts.mjs). If read_at is old, recent Econt money shows as waiting." },
                 picked_up_not_confirmed: { count: m.pickedUp.count, eur: m.pickedUp.eur, late_days_threshold: LATE_DAYS, late: m.pickedUp.late.map((x: any) => ({ ...safeOrder(x.order), days: x.days })) },
                 out_with_courier: m.out,
                 came_back: { count: m.back.count, eur: m.back.eur, recent: m.back.list.slice(0, 30).map(safeOrder) },
