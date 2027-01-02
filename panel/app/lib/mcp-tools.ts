@@ -3,7 +3,7 @@ import path from "node:path";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { db, DATA_DIR, usesSupabase, economicsInputs, safeSelect } from "./data";
 import { loadDaily, sumRows } from "./daily";
-import { readSyncStatus, runSync } from "./sync";
+import { diskUse, readSyncStatus, runSync } from "./sync";
 import { loadStock } from "./stock";
 import { experimentTotals, byVariable } from "../../lib/shared/brain.mjs";
 import { compute as unitEcon } from "../../lib/shared/unit-econ.mjs";
@@ -147,7 +147,7 @@ function storageUse() {
     }
     const mb = (b: number) => Math.round(b / 1048576 * 10) / 10;
     const total = size(root);
-    return { total_mb: mb(total), volume_mb: Number(process.env.VOLUME_MB || 500), by_folder_mb: Object.fromEntries(Object.entries(by).sort((x, y) => y[1] - x[1]).map(([k, v]) => [k, mb(v)])) };
+    return { total_mb: mb(total), volume_mb: Number(process.env.VOLUME_MB || 500), disk: diskUse(), by_folder_mb: Object.fromEntries(Object.entries(by).sort((x, y) => y[1] - x[1]).map(([k, v]) => [k, mb(v)])) };
 }
 const metaToday = () => new Date().toLocaleDateString("sv-SE", { timeZone: process.env.META_ACCOUNT_TZ || "America/Los_Angeles" });
 const clampLimit = (n: unknown, d = 100, max = 2000) => Math.min(Math.max(Number(n) || d, 1), max);
@@ -1367,6 +1367,7 @@ export const TOOLS: Tool[] = [
         description: "Free space on the panel's volume: lists ad-draft media files no draft points at any more (left behind when a file was replaced before 2027-01-02), and with include_withdrawn also the files of withdrawn drafts. Dry run by default; deletes only with confirm = 'DELETE FILES'. Logged.",
         inputSchema: obj({
             include_withdrawn: { type: "boolean", description: "Also delete the files of withdrawn drafts" },
+            files: { type: "array", items: { type: "string" }, description: "Only these file names from the dry-run list (e.g. the one big video that has a copy on the laptop)" },
             confirm: str("Exactly 'DELETE FILES' to delete; anything else = dry run"),
         }),
         annotations: { destructiveHint: true },
@@ -1390,13 +1391,19 @@ export const TOOLS: Tool[] = [
                         out.push({ draft: dir, file, bytes: statSync(path.join(root, dir, file)).size, why });
                 }
             }
+            const only = Array.isArray(a.files) && a.files.length ? new Set((a.files as unknown[]).map(String)) : null;
+            if (only) {
+                const all = out.splice(0);
+                out.push(...all.filter((f) => only.has(f.file)));
+                need(out.length === only.size, "a named file is not on the dry-run list");
+            }
             const mbOf = (b: number) => Math.round(b / 1048576 * 10) / 10;
             const total = out.reduce((t, f) => t + f.bytes, 0);
             const doIt = a.confirm === "DELETE FILES";
             if (doIt) {
                 for (const f of out)
                     rmSync(path.join(root, f.draft, f.file), { force: true });
-                await audit(who, "media_cleanup", "ad_drafts", { files: out.length, mb: mbOf(total), include_withdrawn: !!a.include_withdrawn });
+                await audit(who, "media_cleanup", "ad_drafts", { files: out.length, mb: mbOf(total), include_withdrawn: !!a.include_withdrawn, only: only ? [...only] : undefined });
             }
             return { deleted: doIt, files: out.length, mb: mbOf(total), list: out.map((f) => ({ ...f, mb: mbOf(f.bytes) })).sort((x, y) => y.bytes - x.bytes), storage: storageUse() };
         },

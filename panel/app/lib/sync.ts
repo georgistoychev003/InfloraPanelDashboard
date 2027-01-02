@@ -1,6 +1,6 @@
 import "server-only";
 import path from "node:path";
-import { existsSync, readFileSync, renameSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync, mkdirSync, statfsSync } from "node:fs";
 import { db, DATA_DIR } from "./data";
 import * as shared from "../../lib/shared/sync.mjs";
 import { draftTagPatches } from "../../lib/shared/approvals.mjs";
@@ -61,6 +61,22 @@ async function step(name: string, fn: (log: (s: string) => void) => Promise<unkn
     }
 }
 let running: Promise<SyncStatus> | null = null;
+export function diskUse(): {
+    used_mb: number;
+    size_mb: number;
+    free_mb: number;
+    pct: number;
+} | null {
+    try {
+        const f = statfsSync(DATA_DIR), mb = (n: number) => Math.round(n / 1048576 * 10) / 10;
+        const size = f.blocks * f.bsize, free = f.bavail * f.bsize;
+        return { used_mb: mb(size - free), size_mb: mb(size), free_mb: mb(free), pct: Math.round((1 - free / size) * 100) };
+    }
+    catch {
+        return null;
+    }
+}
+const DISK_WARN_PCT = 90;
 export function runSync(trigger: SyncStatus["trigger"], { meta = true, metaDays = 7 }: {
     meta?: boolean;
     metaDays?: number;
@@ -98,6 +114,9 @@ export function runSync(trigger: SyncStatus["trigger"], { meta = true, metaDays 
                 log(`${patches.length} creatives tagged from approved drafts`);
                 return { tagged: patches.length };
             }));
+        const d = diskUse();
+        if (d && d.pct >= DISK_WARN_PCT)
+            steps.push({ name: "Disk", ok: false, msg: `the panel's disk is ${d.pct}% full (${d.free_mb} MB free of ${d.size_mb} MB): free space (media_cleanup) or grow the volume`, ms: 0 });
         const status: SyncStatus = { at: new Date().toISOString(), trigger, ok: steps.every((s) => s.ok), steps };
         mkdirSync(DATA_DIR, { recursive: true });
         const tmp = `${STATUS()}.${process.pid}.tmp`;

@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, mkdirSync, existsSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 const PK = {
     competitors: 'id', angles: 'id', swipes: 'id', batches: 'id', experiments: 'id',
@@ -51,7 +51,17 @@ function localDriver(dir) {
     mkdirSync(dir, { recursive: true });
     const file = (t) => join(dir, `${t}.json`);
     const load = (t) => (existsSync(file(t)) ? JSON.parse(readFileSync(file(t), 'utf8')) : []);
-    const save = (t, rows) => writeFileSync(file(t), JSON.stringify(rows, null, 1));
+    const save = (t, rows) => {
+        const tmp = `${file(t)}.${process.pid}.tmp`;
+        try {
+            writeFileSync(tmp, JSON.stringify(rows, null, 1));
+            renameSync(tmp, file(t));
+        }
+        catch (e) {
+            rmSync(tmp, { force: true });
+            throw e.code === 'ENOSPC' ? new Error(`the panel's disk is full, ${t} was not saved`) : e;
+        }
+    };
     const keyOf = (t, r, onConflict) => {
         const k = onConflict ? onConflict.split(',') : [].concat(PK[t] || 'id');
         return k.map((c) => r[c]).join('|');

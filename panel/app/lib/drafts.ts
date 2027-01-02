@@ -1,7 +1,7 @@
 import "server-only";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { db, DATA_DIR, safeSelect } from "./data";
 import { contentHash, mediaFileName, nextId, norm } from "../../lib/shared/approvals.mjs";
 export const MEDIA_DIR = () => path.join(DATA_DIR, "media");
@@ -60,8 +60,18 @@ export function saveMedia(draftId: string, buf: Buffer, mime: string, original?:
     const dir = path.join(MEDIA_DIR(), draftId);
     mkdirSync(dir, { recursive: true });
     const file = `${sha256}.${t.ext}`;
-    if (!existsSync(path.join(dir, file)))
-        writeFileSync(path.join(dir, file), buf);
+    const dest = path.join(dir, file);
+    if (!existsSync(dest) || statSync(dest).size !== buf.length) {
+        const tmp = `${dest}.${process.pid}.tmp`;
+        try {
+            writeFileSync(tmp, buf);
+            renameSync(tmp, dest);
+        }
+        catch (e) {
+            rmSync(tmp, { force: true });
+            throw (e as any).code === "ENOSPC" ? new Error("the panel's disk is full, the file was not saved") : e;
+        }
+    }
     return { ...m, file };
 }
 export const mediaPath = (draftId: string, file: string) => path.join(MEDIA_DIR(), draftId, file);

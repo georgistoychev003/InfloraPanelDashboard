@@ -1,7 +1,7 @@
 import "server-only";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { db, DATA_DIR, safeSelect } from "./data";
 import { audit } from "./drafts";
 import { monthBoard, invoicePatch, bankKey } from "../../lib/shared/invoices.mjs";
@@ -79,8 +79,18 @@ export function saveFile(id: number, buf: Buffer, mime: string, original?: strin
     const dir = path.join(INVOICE_DIR(), String(id));
     mkdirSync(dir, { recursive: true });
     const file = `${sha256}.${ext}`;
-    if (!existsSync(path.join(dir, file)))
-        writeFileSync(path.join(dir, file), buf);
+    const dest = path.join(dir, file);
+    if (!existsSync(dest) || statSync(dest).size !== buf.length) {
+        const tmp = `${dest}.${process.pid}.tmp`;
+        try {
+            writeFileSync(tmp, buf);
+            renameSync(tmp, dest);
+        }
+        catch (e) {
+            rmSync(tmp, { force: true });
+            throw (e as any).code === "ENOSPC" ? new Error("the panel's disk is full, the file was not saved") : e;
+        }
+    }
     return { file, name: original ? String(original).slice(0, 120) : file, bytes: buf.length, mime: EXT_TYPE[ext] || type, sha256, added_at: new Date().toISOString() };
 }
 export function dropFile(id: number, file: string, files: any[]) {
