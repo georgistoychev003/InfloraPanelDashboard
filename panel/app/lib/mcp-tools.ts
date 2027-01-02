@@ -1,6 +1,6 @@
 import "server-only";
 import path from "node:path";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { db, DATA_DIR, usesSupabase, economicsInputs, safeSelect } from "./data";
 import { loadDaily, sumRows } from "./daily";
 import { readSyncStatus, runSync } from "./sync";
@@ -21,7 +21,9 @@ const adLibraryIdOf = (v: unknown) => ((cleanSource as any)({ source_ad_id: v })
 import { library, creativeResults, split as splitBy } from "../../lib/shared/winners.mjs";
 import { board, unreviewedAds, isCleared, contentHash, nextId, copyWarnings, HOUSE_RULES, TEST_STATUSES, TEST_VIEW_STATUSES, VERDICTS, DRAFT_STATUSES } from "../../lib/shared/approvals.mjs";
 import { taskPatch, withDoneAt, sortTasks, isOpen, isOverdue, STATUSES as TASK_STATUSES, AREAS as TASK_AREAS } from "../../lib/shared/tasks.mjs";
-import { APPROVALS_SINCE, approvers, createDraft, fetchMedia, getDraft, mediaPath, pages, resolvePage, saveMedia, textList, withNames, writeDraft } from "./drafts";
+import { APPROVALS_SINCE, approvers, createDraft, dropMediaFile, fetchMedia, getDraft, MEDIA_DIR, mediaPath, pages, resolvePage, saveMedia, textList, withNames, writeDraft } from "./drafts";
+import { RECURRENCES as INV_RECURRENCES, FOLDERS as INV_FOLDERS, STATUSES as INV_STATUSES, sourcePatch as invSourcePatch, invoicePatch as invoicePatchOf, parseBankCsv, matchBank, monthOf as invMonthOf, monthLabel as invMonthLabel, defaultMonth as invDefaultMonth } from "../../lib/shared/invoices.mjs";
+import { loadMonth as loadInvoiceMonth, ensureRow as ensureInvoiceRow, saveRow as saveInvoiceRow, saveFile as saveInvoiceFile, dropFile as dropInvoiceFile, addBankLines, fileUrl as invoiceFileUrl } from "./invoices";
 export const DATA_TABLES = [
     "orders", "inventory_snapshots", "ad_account_daily", "ad_account_hourly", "metrics_daily", "experiments",
     "batches", "production_batches", "gate_proposals", "competitors", "swipes", "angles", "order_checks", "box_ledger", "ads",
@@ -46,6 +48,8 @@ const TABLE_GUIDE: Record<string, string> = {
     knowledge: "Shared notes both Claudes write (learnings, decisions, SOPs, competitor moves, post-mortems, research). Read with knowledge_search.",
     audit_log: "Every write through the MCP and the panel: actor, action, target, detail.",
     tasks: "The founders' task list (/tasks page): id (number), title, note, owner (person key or null = anyone), area, status (todo|doing|done|dropped), due (YYYY-MM-DD), created_by, done_at. Read with tasks_list; write with task_upsert.",
+    invoice_sources: "Where invoices come from (/invoices page): id, name, what, inbox (where it arrives), paid_with, recurrence (monthly|yearly|once|irregular), start_month, end_month, bank_match (words of the bank line), amount, currency, folder, how, owner, needs_invoice, active. Read with invoice_sources; write with invoice_source_upsert.",
+    invoices: "One row per supplier per month: id, month (YYYY-MM the invoice is dated), source_id (null = one-off), name, status (missing|received|not_needed), invoice_no, invoice_date, amount, currency, files[] {file, name, bytes}, bank[] {date, amount, text, ref} (payments from the statement), note, sent_at (handed to the accountant). Read with invoices_month; write with invoice_upsert / invoices_bank_check.",
     tests: "The test board: id 'T-001', title, hypothesis, angle, variable, why, kill_rule, scale_rule, rules {kill_spend, kill_cpa, win_purchases, win_roas}, budget_per_day, adset_plan, status (planned|live|decided), verdict, learning, created_by. Write with test_create / test_update; read with tests_list.",
     ad_drafts: "Ads before and after approval: id 'D-0001', test_id, name, created_by, page_id/page_name, format, primary_texts[], headlines[], descriptions[], link_url, media[] {kind, file, sha256, bytes}, tags, source, notes, status (draft|in_review|changes_requested|rejected|approved|staged|withdrawn), review {by, at, decision, note, content_hash}, reviews[] (history), staged {by, at, creative_ids, ad_ids}, verdict, learning. Write with draft_submit / draft_update; approval happens only on the panel /review page.",
 };
@@ -73,7 +77,7 @@ async function addMedia(draftId: string, items: any[]) {
 }
 const SAFE_ORDER = ["id", "name", "created_at", "total", "jars", "tier", "payment", "financial_status", "fulfillment_status", "delivery_status", "refused", "courier_last", "courier_at", "paid_at", "ship_city", "courier", "awb", "paid_on", "paid_by"];
 const safeOrder = (o: any) => o && Object.fromEntries(SAFE_ORDER.map((f) => [f, o[f] ?? null]));
-const READ_TABLES = new Set<string>([...DATA_TABLES, "knowledge", "audit_log", "tests", "ad_drafts", "tasks", "cod_payouts"]);
+const READ_TABLES = new Set<string>([...DATA_TABLES, "knowledge", "audit_log", "tests", "ad_drafts", "tasks", "cod_payouts", "invoice_sources", "invoices"]);
 const WRITE_TABLES = new Set<string>([...DATA_TABLES, "knowledge"]);
 const OVERWRITTEN_BY_SYNC: Record<string, string> = {
     orders: "the server's Shopify sync", inventory_snapshots: "the server's stock sync",
@@ -125,6 +129,26 @@ async function reuseWarnings(d: any): Promise<string[]> {
 function need(ok: unknown, msg: string): asserts ok { if (!ok)
     throw new Error(msg); }
 const today = () => new Date().toISOString().slice(0, 10);
+const sofiaToday = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Sofia" });
+function storageUse() {
+    const root = path.dirname(DATA_DIR);
+    const size = (p: string): number => { try {
+        const st = statSync(p);
+        return st.isDirectory() ? readdirSync(p).reduce((t, f) => t + size(path.join(p, f)), 0) : st.size;
+    }
+    catch {
+        return 0;
+    } };
+    const by: Record<string, number> = {};
+    for (const top of existsSync(DATA_DIR) ? readdirSync(DATA_DIR) : []) {
+        const p = path.join(DATA_DIR, top), isDir = statSync(p).isDirectory();
+        const k = isDir ? top : "tables";
+        by[k] = (by[k] || 0) + size(p);
+    }
+    const mb = (b: number) => Math.round(b / 1048576 * 10) / 10;
+    const total = size(root);
+    return { total_mb: mb(total), volume_mb: Number(process.env.VOLUME_MB || 500), by_folder_mb: Object.fromEntries(Object.entries(by).sort((x, y) => y[1] - x[1]).map(([k, v]) => [k, mb(v)])) };
+}
 const metaToday = () => new Date().toLocaleDateString("sv-SE", { timeZone: process.env.META_ACCOUNT_TZ || "America/Los_Angeles" });
 const clampLimit = (n: unknown, d = 100, max = 2000) => Math.min(Math.max(Number(n) || d, 1), max);
 async function audit(who: string, action: string, target: string, detail: Record<string, unknown>) {
@@ -172,6 +196,7 @@ export const TOOLS: Tool[] = [
                 knowledge_by_kind: kinds,
                 approvals: { in_review: (await safeSelect("ad_drafts")).filter((d: any) => d.status === "in_review").length, approved_waiting_staging: (await safeSelect("ad_drafts")).filter((d: any) => isCleared(d) && d.status === "approved").length, unreviewed_live_ads: (unreviewedAds as any)({ drafts: await safeSelect("ad_drafts"), ads: await safeSelect("ads"), since: APPROVALS_SINCE }).length, how: "New ads: test_create → draft_submit → a founder approves on /review → only the operator's Claude Code stages. See tests_list." },
                 rules_hint: "The house rules (test structure, kill rules, break-even, positioning, wording, image safety) are knowledge entries: knowledge_search with kind 'sop' or 'decision'.",
+                storage: storageUse(),
                 last_sync: readSyncStatus(), at: new Date().toISOString(),
             };
         },
@@ -710,6 +735,8 @@ export const TOOLS: Tool[] = [
             }
             need(Object.keys(patch).length, "nothing to change");
             const saved = await writeDraft(d, patch, who, a.submit ? "resubmitted" : "edited");
+            for (const f of a.media_remove || [])
+                dropMediaFile(d.id, f, saved.media || []);
             await audit(who, "draft_update", "ad_drafts", { id: d.id, fields: Object.keys(patch), status: saved.status });
             return { ok: true, id: saved.id, status: saved.status, back_to_review: d.status !== saved.status && saved.status === "in_review", media_errors: mediaErrors.length ? mediaErrors : undefined, warnings: [...copyWarnings(saved), ...(await reuseWarnings(saved))] };
         },
@@ -1148,6 +1175,230 @@ export const TOOLS: Tool[] = [
             const [saved] = await db.update("tasks", { id }, { ...patch, updated_at: now });
             await audit(who, "task_update", "tasks", { id, fields: Object.keys(patch), status: patch.status });
             return { ok: true, task: saved };
+        },
+    },
+    {
+        name: "invoices_month",
+        description: "The month's invoice checklist, as on the /invoices page: every supplier expected that month with where its invoice arrives (inbox), what it is paid with, how to get it, and status missing | received | not_needed; attached files (download: GET the link with header Authorization: Bearer <your MCP token>), the bank payments matched to it, and sent_at (handed to the accountant). month = the month the invoices are dated; default = the month being closed (last month until the 15th). Use it at the month close: list what is missing and whose inbox to check.",
+        inputSchema: obj({ month: str("YYYY-MM") }), annotations: RO,
+        async run(a) {
+            const month = a.month || (invDefaultMonth as any)(sofiaToday());
+            need(/^\d{4}-(0[1-9]|1[0-2])$/.test(month), "month must be YYYY-MM");
+            const b = await loadInvoiceMonth(month);
+            const base = process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : "";
+            return {
+                month, label: (invMonthLabel as any)(month), summary: b.summary,
+                rows: b.rows.map((r: any) => ({
+                    id: r.id, source_id: r.source_id ?? null, name: r.label, status: r.status, placeholder: !!r.virtual,
+                    inbox: r.source?.inbox ?? null, paid_with: r.source?.paid_with ?? null, how: r.source?.how ?? null, folder: r.source?.folder ?? null, owner: r.source?.owner ?? null,
+                    invoice_no: r.invoice_no ?? null, invoice_date: r.invoice_date ?? null, amount: r.amount ?? null, currency: r.currency ?? null, note: r.note ?? null, sent_at: r.sent_at ?? null,
+                    files: (r.files || []).map((f: any) => ({ file: f.file, name: f.name, bytes: f.bytes, download: `${base}${invoiceFileUrl(r.id, f.file)}` })),
+                    bank: r.bank || [],
+                })),
+                next: b.summary.missing ? "Missing rows: check the inbox named on each, then attach the file with invoice_upsert (files_add) or on the /invoices page. A payment with no invoice shows as missing with its bank lines." : "Nothing missing.",
+            };
+        },
+    },
+    {
+        name: "invoice_sources",
+        description: "Where invoices come from (the list at the bottom of /invoices): id, name, what, inbox (where it arrives), paid_with, recurrence (monthly | yearly | once | irregular = only when we pay), start_month, end_month, bank_match (words of the bank line), amount, currency, folder, how, owner, needs_invoice (false = its payments need no document), active.",
+        inputSchema: obj({}), annotations: RO,
+        async run() {
+            const rows = (await safeSelect("invoice_sources")).sort((x: any, y: any) => String(x.name).localeCompare(String(y.name)));
+            return { count: rows.length, sources: rows };
+        },
+    },
+    {
+        name: "invoice_source_upsert",
+        description: `Add a supplier we expect invoices from (no id) or change one (id + only the fields to change). recurrence: ${INV_RECURRENCES.join(" | ")} (irregular = expected only when a bank payment or a person adds it). folder: ${INV_FOLDERS.join(", ")}. bank_match = comma-separated words that appear in its bank statement line (e.g. 'FACEBK'), used by invoices_bank_check. needs_invoice false = payments that need no document (the bank's own fee, a transfer to our own account, a tax payment). Stop a supplier with active false; nothing is deleted. Only add what a person named or a bank payment shows. Logged.`,
+        inputSchema: obj({
+            id: int("Supplier id to change; leave out to add"),
+            name: str("Supplier name"), what: str("What it is for"),
+            inbox: str("Where its invoice arrives: whose inbox, or the portal"), paid_with: str("How it is paid (company card, company bank transfer, personal card...)"),
+            recurrence: str("How often", { enum: INV_RECURRENCES }), start_month: str("First month expected, YYYY-MM"), end_month: str("Last month, YYYY-MM, or '' to clear"),
+            bank_match: str("Words of the bank line, comma separated"), amount: { type: "number", description: "Usual amount" }, currency: str("EUR, USD..."),
+            folder: str("Accountant folder", { enum: [...INV_FOLDERS, ""] }), how: str("Link or steps to get the invoice"), owner: str("Person key who fetches it, or ''"), note: str("Note"),
+            needs_invoice: { type: "boolean", description: "false = its payments need no document" }, active: { type: "boolean", description: "false = stopped" },
+        }),
+        annotations: { destructiveHint: false },
+        async run(a, who) {
+            const { id, ...fields } = a;
+            const now = new Date().toISOString();
+            if (id == null) {
+                const row = { ...(invSourcePatch as any)(fields, { creating: true }), created_by: `mcp:${who}`, updated_at: now };
+                const [saved] = await db.insert("invoice_sources", row);
+                await audit(who, "invoice_source_add", "invoice_sources", { id: saved?.id, name: row.name });
+                return { ok: true, added: saved };
+            }
+            const [prev] = await db.select("invoice_sources", { eq: { id } });
+            need(prev, `no supplier ${id}`);
+            const patch = (invSourcePatch as any)(fields);
+            need(Object.keys(patch).length, "nothing to change");
+            const [saved] = await db.update("invoice_sources", { id }, { ...patch, updated_at: now });
+            await audit(who, "invoice_source_update", "invoice_sources", { id, fields: Object.keys(patch) });
+            return { ok: true, source: saved };
+        },
+    },
+    {
+        name: "invoice_upsert",
+        description: "Change a month's invoice row: by id, or by month + source_id (a supplier's row; made if it has none yet), or month + name for a one-off invoice from a supplier that is not on the list (made if new). Attach files (files_add: {url} or {base64, mime, filename}; PDF, images, HTML, XML, CSV, XLSX, max 25 MB each; a file in marks the row received), drop files (files_remove: file names from invoices_month; deleted from the volume), add bank payments (bank_add: {date YYYY-MM-DD, amount (negative = paid out), text, ref}), set status missing | received | not_needed, invoice_no, invoice_date, amount, currency, note, or sent (true = handed to the accountant). Logged.",
+        inputSchema: obj({
+            id: int("Invoice row id"), month: str("YYYY-MM (with source_id or name)"), source_id: int("Supplier id"), name: str("One-off supplier name"),
+            status: str("Status", { enum: INV_STATUSES }), invoice_no: str("Invoice number"), invoice_date: str("YYYY-MM-DD"),
+            amount: { type: "number", description: "Invoice amount" }, currency: str("EUR, USD..."), note: str("Note for this month"),
+            files_add: { type: "array", items: { type: "object", additionalProperties: false, properties: { url: { type: "string" }, base64: { type: "string" }, mime: { type: "string" }, filename: { type: "string" } } } },
+            files_remove: { type: "array", items: { type: "string" }, description: "File names (invoices_month rows[].files[].file) to drop" },
+            bank_add: { type: "array", items: { type: "object", additionalProperties: false, properties: { date: { type: "string" }, amount: { type: "number" }, text: { type: "string" }, ref: { type: "string" } } } },
+            sent: { type: "boolean", description: "true = handed to the accountant (only a received row), false = not sent" },
+        }),
+        annotations: { destructiveHint: false },
+        async run(a, who) {
+            const actor = `mcp:${who}`;
+            let row: any;
+            if (a.id != null || a.source_id != null)
+                row = await ensureInvoiceRow({ id: a.id, month: a.month, source_id: a.source_id }, actor);
+            else {
+                need(a.month && a.name, "give id, or month + source_id, or month + name for a one-off");
+                const name = String(a.name).trim();
+                row = (await safeSelect("invoices")).find((r: any) => r.month === a.month && r.source_id == null && String(r.name || "").toLowerCase() === name.toLowerCase());
+                if (!row) {
+                    const patch = (invoicePatchOf as any)({ month: a.month, name }, { creating: true });
+                    [row] = await db.insert("invoices", { ...patch, status: "missing", files: [], bank: [], created_by: actor, updated_at: new Date().toISOString() });
+                    await audit(who, "invoice_add", "invoices", { id: row?.id, month: a.month, name });
+                }
+            }
+            const patch: Record<string, unknown> = (invoicePatchOf as any)(Object.fromEntries(["status", "invoice_no", "invoice_date", "amount", "currency", "note"].filter((k) => k in a).map((k) => [k, a[k]])));
+            const errors: string[] = [];
+            if (a.files_add?.length || a.files_remove?.length) {
+                let files = (row.files || []).filter((f: any) => !(a.files_remove || []).includes(f.file));
+                for (const it of (a.files_add || []).slice(0, 20)) {
+                    try {
+                        let m;
+                        if (it.url) {
+                            const f = await fetchMedia(it.url);
+                            m = saveInvoiceFile(row.id, f.buf, f.mime, it.filename || f.name);
+                        }
+                        else if (it.base64) {
+                            need(it.mime || it.filename, "base64 needs mime or filename");
+                            m = saveInvoiceFile(row.id, Buffer.from(String(it.base64).replace(/^data:[^,]+,/, ""), "base64"), it.mime || "", it.filename);
+                        }
+                        else
+                            throw new Error("each file needs url or base64");
+                        if (!files.some((x: any) => x.sha256 === m.sha256))
+                            files.push(m);
+                    }
+                    catch (e) {
+                        errors.push(`${it.filename || it.url || "file"}: ${(e as Error).message}`);
+                    }
+                }
+                patch.files = files;
+            }
+            if (a.bank_add?.length)
+                patch.bank = addBankLines(row.bank || [], a.bank_add);
+            if (a.sent === true) {
+                need((patch.status || row.status) === "received" || (patch.files as any[])?.length, "only a received invoice can be marked sent");
+                patch.sent_at = new Date().toISOString();
+            }
+            if (a.sent === false)
+                patch.sent_at = null;
+            need(Object.keys(patch).length || errors.length, "nothing to change");
+            const saved = Object.keys(patch).length ? await saveInvoiceRow(row, patch, actor, "invoice_update") : row;
+            for (const f of a.files_remove || [])
+                dropInvoiceFile(row.id, f, saved.files || []);
+            return { ok: true, id: saved.id, month: saved.month, status: saved.status, files: (saved.files || []).length, bank: (saved.bank || []).length, sent_at: saved.sent_at ?? null, file_errors: errors.length ? errors : undefined };
+        },
+    },
+    {
+        name: "invoices_bank_check",
+        description: "Cross-check the bank statement against the invoices. Give the bank's CSV export as text (csv; UniCredit's export or any CSV with date, amount and description columns) or already parsed lines. Payments out are matched to suppliers by their bank_match words; money in is skipped. Returns, per month: payments matched per supplier, payments that need no invoice, and UNMATCHED payments out. apply=true adds each matched payment to its supplier's row for that month (row made if missing; a row with payments but no file shows as 'paid, no invoice'). Run it dry first. For every unmatched payment decide: a new supplier (invoice_source_upsert with bank_match; needs_invoice false when no document is needed, e.g. a transfer to our own account or a tax payment) or a one-off (invoice_upsert month + name + bank_add); ask a founder when unsure. Then run it again until nothing is unmatched.",
+        inputSchema: obj({
+            csv: str("The bank CSV file's text"),
+            lines: { type: "array", description: "Instead of csv: payments {date YYYY-MM-DD, amount (negative = out), text, ref}", items: { type: "object", additionalProperties: false, properties: { date: { type: "string" }, amount: { type: "number" }, text: { type: "string" }, ref: { type: "string" } } } },
+            month: str("Only this month, YYYY-MM (default: every month in the file)"),
+            apply: { type: "boolean", description: "true = write the matched payments onto the month rows (default false = dry run)" },
+        }),
+        annotations: { destructiveHint: false },
+        async run(a, who) {
+            need(a.csv || a.lines?.length, "give csv or lines");
+            let lines: any[] = a.csv ? (parseBankCsv as any)(a.csv) : a.lines.map((l: any) => ({ date: String(l.date).slice(0, 10), amount: Number(l.amount), text: l.text || "", ref: l.ref || null }));
+            if (a.month)
+                lines = lines.filter((l) => (invMonthOf as any)(l.date) === a.month);
+            const m = (matchBank as any)(lines, await safeSelect("invoice_sources"));
+            const groups = new Map<string, any>();
+            for (const l of m.matched) {
+                const k = `${(invMonthOf as any)(l.date)}|${l.source_id}`;
+                const g = groups.get(k) || { month: (invMonthOf as any)(l.date), source_id: l.source_id, supplier: l.source, payments: 0, total: 0, lines: [] };
+                g.payments++;
+                g.total = Math.round((g.total + Math.abs(l.amount)) * 100) / 100;
+                g.lines.push(l);
+                groups.set(k, g);
+            }
+            let applied = 0;
+            if (a.apply) {
+                for (const g of groups.values()) {
+                    const row = await ensureInvoiceRow({ month: g.month, source_id: g.source_id }, `mcp:${who}`);
+                    const bank = addBankLines(row.bank || [], g.lines);
+                    if (bank.length !== (row.bank || []).length) {
+                        await saveInvoiceRow(row, { bank }, `mcp:${who}`, "invoice_bank_added");
+                        applied += bank.length - (row.bank || []).length;
+                    }
+                }
+            }
+            const months = [...new Set(lines.map((l) => (invMonthOf as any)(l.date)))].sort();
+            const byMonth = [];
+            for (const mo of months) {
+                const b = await loadInvoiceMonth(mo);
+                byMonth.push({
+                    month: mo,
+                    matched: [...groups.values()].filter((g) => g.month === mo).map((g) => ({ supplier: g.supplier, source_id: g.source_id, payments: g.payments, total: g.total })),
+                    no_invoice_needed: m.no_invoice.filter((l: any) => (invMonthOf as any)(l.date) === mo).map((l: any) => ({ date: l.date, amount: l.amount, supplier: l.source })),
+                    unmatched: m.unmatched.filter((l: any) => (invMonthOf as any)(l.date) === mo),
+                    board: b.summary,
+                    missing: b.rows.filter((r: any) => r.status === "missing").map((r: any) => ({ id: r.id, name: r.label, inbox: r.source?.inbox ?? null, paid: (r.bank || []).reduce((t: number, l: any) => t + Math.abs(l.amount), 0) })),
+                });
+            }
+            if (a.apply)
+                await audit(who, "invoices_bank_check", "invoices", { months, matched: m.matched.length, unmatched: m.unmatched.length, applied });
+            return { dry_run: !a.apply, lines: lines.length, incoming_skipped: m.incoming, unmatched_total: m.unmatched.length, applied, months: byMonth };
+        },
+    },
+    {
+        name: "media_cleanup",
+        description: "Free space on the panel's volume: lists ad-draft media files no draft points at any more (left behind when a file was replaced before 2027-01-02), and with include_withdrawn also the files of withdrawn drafts. Dry run by default; deletes only with confirm = 'DELETE FILES'. Logged.",
+        inputSchema: obj({
+            include_withdrawn: { type: "boolean", description: "Also delete the files of withdrawn drafts" },
+            confirm: str("Exactly 'DELETE FILES' to delete; anything else = dry run"),
+        }),
+        annotations: { destructiveHint: true },
+        async run(a, who) {
+            const root = MEDIA_DIR();
+            if (!existsSync(root))
+                return { files: 0, mb: 0 };
+            const drafts = new Map((await safeSelect("ad_drafts")).map((d: any) => [d.id, d]));
+            const out: {
+                draft: string;
+                file: string;
+                bytes: number;
+                why: string;
+            }[] = [];
+            for (const dir of readdirSync(root)) {
+                const d: any = drafts.get(dir);
+                const keep = new Set((d?.media || []).map((m: any) => m.file));
+                for (const file of readdirSync(path.join(root, dir))) {
+                    const why = !d ? "no such draft" : !keep.has(file) ? "replaced, not used" : a.include_withdrawn && d.status === "withdrawn" ? "withdrawn draft" : "";
+                    if (why)
+                        out.push({ draft: dir, file, bytes: statSync(path.join(root, dir, file)).size, why });
+                }
+            }
+            const mbOf = (b: number) => Math.round(b / 1048576 * 10) / 10;
+            const total = out.reduce((t, f) => t + f.bytes, 0);
+            const doIt = a.confirm === "DELETE FILES";
+            if (doIt) {
+                for (const f of out)
+                    rmSync(path.join(root, f.draft, f.file), { force: true });
+                await audit(who, "media_cleanup", "ad_drafts", { files: out.length, mb: mbOf(total), include_withdrawn: !!a.include_withdrawn });
+            }
+            return { deleted: doIt, files: out.length, mb: mbOf(total), list: out.map((f) => ({ ...f, mb: mbOf(f.bytes) })).sort((x, y) => y.bytes - x.bytes), storage: storageUse() };
         },
     },
     {

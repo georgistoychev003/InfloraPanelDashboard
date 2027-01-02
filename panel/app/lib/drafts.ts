@@ -66,6 +66,11 @@ export function saveMedia(draftId: string, buf: Buffer, mime: string, original?:
 }
 export const mediaPath = (draftId: string, file: string) => path.join(MEDIA_DIR(), draftId, file);
 export function dropMediaDir(draftId: string) { rmSync(path.join(MEDIA_DIR(), draftId), { recursive: true, force: true }); }
+export function dropMediaFile(draftId: string, file: string, media: any[]) {
+    if (!/^[a-f0-9]{64}\.[a-z0-9]{2,5}$/.test(file) || media.some((m) => m.file === file))
+        return;
+    rmSync(path.join(MEDIA_DIR(), draftId, file), { force: true });
+}
 const PRIVATE = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[?::1\]?|.*\.internal$|.*\.railway\.internal$)/i;
 export async function fetchMedia(url: string): Promise<{
     buf: Buffer;

@@ -1,5 +1,5 @@
 import "server-only";
-import { getDraft, saveMedia, writeDraft, audit } from "../../../lib/drafts";
+import { getDraft, saveMedia, writeDraft, audit, dropMediaFile } from "../../../lib/drafts";
 import { mediaAuth } from "../auth";
 export const dynamic = "force-dynamic";
 type Ctx = {
@@ -40,6 +40,8 @@ export async function POST(req: Request, { params }: Ctx) {
         const wants = d.format === "video" ? "video" : "image";
         const ready = !remove && d.status === "draft" && media.some((m: any) => m.kind === wants);
         const saved = await writeDraft(d, ready ? { media, status: "in_review", submitted_at: new Date().toISOString() } : { media }, actor, remove ? "media_removed" : ready ? "media_added_submitted" : "media_added");
+        if (remove)
+            dropMediaFile(id, remove, saved.media || []);
         await audit(actor.startsWith("panel:") ? actor : `mcp:${actor}`, remove ? "draft_media_removed" : "draft_media_added", "ad_drafts", { id, files: media.length });
         if (req.headers.get("accept")?.includes("text/html"))
             return new Response(null, { status: 303, headers: { Location: `/review#${id}` } });

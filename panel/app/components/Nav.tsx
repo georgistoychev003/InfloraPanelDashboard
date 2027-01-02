@@ -9,6 +9,7 @@ const ITEMS: {
 }[] = [
     { href: "/", label: "Profit" },
     { href: "/tasks", label: "Tasks", exec: true },
+    { href: "/invoices", label: "Invoices", exec: true },
     { href: "/support", label: "Support" },
     { href: "/inventory", label: "Inventory" },
     { href: "/economics", label: "Economics", exec: true },

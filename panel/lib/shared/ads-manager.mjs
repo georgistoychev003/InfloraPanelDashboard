@@ -1,6 +1,7 @@
 import { board, results, ruleHint, HOUSE_RULES } from './approvals.mjs';
 export const ADSET_KILL_SPEND = 21;
 const n = (x) => Number(x) || 0;
+const firstLine = (t) => { const l = String(t || '').split(/\n/).map((x) => x.trim()).find(Boolean) || ''; return l ? (l.length > 90 ? `${l.slice(0, 88)}…` : l) : null; };
 const r2 = (x) => (x == null || !isFinite(x) ? null : Math.round(x * 100) / 100);
 const SUMS = ['spend', 'impressions', 'link_clicks', 'lpv', 'atc', 'ic', 'purchases', 'revenue'];
 function blank() { return Object.fromEntries([...SUMS, 'v3', 'v3imp', 'thru'].map((k) => [k, 0])); }
@@ -69,12 +70,25 @@ export function adsManager({ ads = [], metrics = [], tests = [], drafts = [], fr
             level: 'ad', id, name: a.name, on: isOn(a.status || a.effective_status), status: a.effective_status, delivery: adDelivery(a.effective_status),
             adset_id: String(a.adset_id || ''), adset_name: a.adset_name, campaign_id: String(a.campaign_id || ''), campaign_name: a.campaign_name,
             page_name: a.page_name, format: a.format, thumbnail_url: a.thumbnail_url || a.image_url || null, creative_id: a.creative_id, created_time: a.created_time,
+            hook: firstLine(a.primary_text || a.headline),
             draft: link, test_ids: link?.test_id ? [link.test_id] : [], made_by: link?.made_by || null,
             ...derive(period.get(id) || blank()), days_with_spend: days.get(id)?.size || 0,
             lifetime: lt, hint: ruleHint(lt, test?.rules),
             _p: period.get(id) || blank(), _l: life.get(id) || blank(),
         };
     });
+    const previews = (list, max) => {
+        const seen = new Map();
+        for (const a of list) {
+            const k = String(a.creative_id || a.id);
+            const p = seen.get(k) || { creative_id: a.creative_id || null, thumbnail_url: a.thumbnail_url, format: a.format, name: a.name, on: false, spend: 0 };
+            p.on = p.on || a.status === 'ACTIVE';
+            p.spend += n(a._p.spend);
+            seen.set(k, p);
+        }
+        const all = [...seen.values()].sort((x, y) => Number(y.on) - Number(x.on) || y.spend - x.spend);
+        return { previews: all.slice(0, max), previews_more: Math.max(0, all.length - max) };
+    };
     const group = (key, make) => {
         const out = new Map();
         for (const a of adRows) {
@@ -111,6 +125,7 @@ export function adsManager({ ads = [], metrics = [], tests = [], drafts = [], fr
             delivery: g.status === 'PAUSED' ? 'Off' : campaignOff ? 'Campaign off' : g.status === 'ACTIVE' ? (activeAds ? 'Active' : 'No active ads') : adDelivery(g.status),
             active_ads: activeAds, ad_count: g.ads.length, test_ids: [...ids].sort(),
             makers: [...new Set(g.ads.map((a) => a.made_by).filter(Boolean))],
+            ...previews(g.ads, 5),
             ...derive(g._p), lifetime: lt, hint,
         };
     });
@@ -126,6 +141,7 @@ export function adsManager({ ads = [], metrics = [], tests = [], drafts = [], fr
             active_adsets: sets.filter((s) => s.delivery === 'Active').length, adset_count: sets.length,
             active_ads: g.ads.filter((a) => a.status === 'ACTIVE').length, ad_count: g.ads.length,
             test_ids: [...new Set(sets.flatMap((s) => s.test_ids))].sort(),
+            ...previews(g.ads, 6),
             ...derive(g._p), lifetime: derive(g._l),
         };
     });

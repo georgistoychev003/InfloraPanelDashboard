@@ -405,7 +405,21 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .am-dim td { color: var(--ink-2); }
 .am-dim .am-name a { font-weight: 500; }
 .am-namewrap { display: flex; align-items: center; gap: 9px; }
-.am-thumb { flex: none; width: 38px; height: 38px; border-radius: 6px; background: var(--soft) center / cover no-repeat; display: grid; place-items: center; color: #fff; font-size: 11px; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
+.am-thumb { flex: none; position: relative; display: block; border-radius: 7px; overflow: hidden; background: var(--soft); border: 1px solid var(--line); }
+.am-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.am-thumb.lg { width: 56px; height: 70px; }
+.am-thumb.sm { width: 30px; height: 38px; border-radius: 5px; }
+.am-thumb.off img { opacity: .4; filter: grayscale(.6); }
+.am-thumb.empty { display: grid; place-items: center; color: var(--muted); font-size: 12px; }
+.am-thumb:hover { border-color: var(--accent); text-decoration: none; }
+.am-play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 20px; height: 20px; border-radius: 999px; background: rgba(0,0,0,.55); color: #fff; font-size: 9px; font-style: normal; display: grid; place-items: center; padding-left: 2px; }
+.am-thumb.sm .am-play { width: 14px; height: 14px; font-size: 7px; }
+.am-zoom { position: fixed; z-index: 50; width: 300px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.25); padding: 6px; pointer-events: none; }
+.am-zoom img { width: 100%; max-height: 340px; object-fit: contain; border-radius: 8px; background: var(--soft); }
+.am-zoom-cap { display: block; padding: 6px 4px 2px; font-size: 12.5px; color: var(--ink-2); line-height: 1.35; }
+.am-strip { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; margin: 5px 0 2px; }
+.am-strip-more { font-size: 12px; color: var(--muted); padding-left: 2px; }
+.am-hook { font-size: 12.5px; color: var(--ink-2); font-style: italic; max-width: 340px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
 .am-sub { font-size: 11.5px; color: var(--muted); font-weight: 400; margin-top: 1px; white-space: normal; }
 .am-sub a { font-weight: 400 !important; }
 .am-deliv { display: inline-flex; align-items: center; gap: 6px; }
@@ -448,3 +462,27 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .task-edit > summary { cursor: pointer; font-size: 12.5px; color: var(--muted); list-style: none; display: inline-block; }
 .task-edit > summary::-webkit-details-marker { display: none; }
 .task-edit[open] > summary { margin-bottom: 8px; }
+
+
+.inv-h { font-weight: 600; font-size: 15px; margin: 0 0 2px; }
+.inv-dot { width: 12px; height: 12px; min-width: 12px; border-radius: 999px; margin-top: 6px; background: var(--line); }
+.inv-dot.missing { background: var(--bad); }
+.inv-dot.received { background: var(--good); }
+.inv-dot.not_needed { background: var(--line); }
+.inv-dot.source { background: var(--brand); }
+.inv-what { font-weight: 400; }
+.inv-files, .inv-bank { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 3px; font-size: 13.5px; }
+.inv-files li, .inv-bank li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.inv-files form.inline { display: inline; margin: 0; }
+.link-btn { background: none; border: 0; padding: 0; color: var(--muted); font-size: 12.5px; font-weight: 400; text-decoration: underline; }
+.link-btn:hover { color: var(--bad); opacity: 1; }
+.inv-upload { margin-top: 8px; }
+.inv-upload input[type="file"] { font-size: 13px; padding: 4px 6px; max-width: 100%; }
+.inv-field { display: inline-flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--muted); }
+.inv-field input, .inv-field select { font-size: 14px; color: var(--ink); }
+.inv-check { display: inline-flex; gap: 6px; align-items: center; font-size: 13.5px; }
+.inv-new { padding-top: 14px; border-top: 1px solid var(--line); }
+.inv-send { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+.card.good { color: var(--good); background: var(--good-soft); border-color: transparent; }
+.card.bad { color: var(--bad); background: var(--bad-soft); border-color: transparent; }
+.pill.good-pill { background: var(--good-soft); color: var(--good); }

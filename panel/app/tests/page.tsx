@@ -6,6 +6,7 @@ import { APPROVALS_SINCE, approvers, displayName } from "../lib/drafts";
 import { board, unreviewedAds } from "../../lib/shared/approvals.mjs";
 import { adsManager, totals } from "../../lib/shared/ads-manager.mjs";
 import { TestCard, STAGE, when, visibleDrafts } from "./TestCard";
+import { AdThumb } from "./AdThumb";
 export const dynamic = "force-dynamic";
 type Tab = "campaigns" | "adsets" | "ads" | "drafts";
 type SP = Promise<{
@@ -84,11 +85,16 @@ function TestChips({ ids }: {
         return <span className="muted">–</span>;
     return <span className="am-chips">{ids.map((id) => <Link key={id} href={`/tests?tab=ads&t=${id}`} className="am-chip">{id}</Link>)}</span>;
 }
-function Thumb({ url, format }: {
-    url?: string | null;
-    format?: string;
+function Strip({ r }: {
+    r: any;
 }) {
-    return <span className="am-thumb" style={url ? { backgroundImage: `url("${url}")` } : undefined} aria-hidden>{format === "VIDEO" ? "▶" : ""}</span>;
+    const list: any[] = r.previews || [];
+    if (!list.length)
+        return null;
+    return (<span className="am-strip">
+      {list.map((p, i) => <AdThumb key={p.creative_id || i} cid={p.creative_id} fallback={p.thumbnail_url} video={p.format === "VIDEO"} off={!p.on} size="sm" title={`${p.name}${p.on ? "" : " (off)"}`}/>)}
+      {r.previews_more ? <span className="am-strip-more">+{r.previews_more}</span> : null}
+    </span>);
 }
 export default async function Tests({ searchParams }: {
     searchParams: SP;
@@ -236,11 +242,13 @@ export default async function Tests({ searchParams }: {
                     <td className="am-dotcol"><span className={`am-dot ${r.on ? "on" : ""}`} title={r.on ? "On (switch it in Ads Manager)" : "Off (switch it in Ads Manager)"}/></td>
                     <td className="am-name">
                       <div className="am-namewrap">
-                        {tab === "ads" && <Thumb url={r.thumbnail_url} format={r.format}/>}
+                        {tab === "ads" && <AdThumb cid={r.creative_id} fallback={r.thumbnail_url} video={r.format === "VIDEO"} off={!r.on} title={r.name}/>}
                         <div>
                           {tab === "campaigns" ? <Link href={qs({ tab: "adsets", c: r.id, s: null, t: null, sort: null, dir: null })}>{r.name}</Link>
                     : tab === "adsets" ? <Link href={qs({ tab: "ads", c: r.campaign_id, s: r.id, t: null, sort: null, dir: null })}>{r.name}</Link>
                         : r.draft ? <Link href={`/review#${r.draft.draft_id}`} title="Open the approved draft">{r.name}</Link> : <span>{r.name}</span>}
+                          {tab === "ads" && r.hook && <div className="am-hook" title={r.hook}>“{r.hook}”</div>}
+                          {tab !== "ads" && <Strip r={r}/>}
                           <div className="am-sub">
                             {tab === "campaigns" && `${r.active_ads}/${r.ad_count} ads on`}
                             {tab === "adsets" && <>{!cId && <>{r.campaign_name} · </>}{r.makers?.length ? r.makers.map((m: string) => displayName(m)).join(" + ") : "maker not recorded"}</>}
